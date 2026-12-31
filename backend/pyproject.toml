@@ -7,6 +7,8 @@ requires-python = ">=3.12"
 dependencies = [
     "charset-normalizer>=3.5.3",
     "fastapi>=0.170.8",
+    "google-genai>=3.12.0",
+    "httpx2>=2.18.4",
     "pgvector>=0.5.1",
     "psycopg[binary,pool]>=3.3.11",
     "pydantic-settings>=2.16.4",
@@ -21,6 +23,8 @@ package = false
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+addopts = "-m 'not db'"
+markers = ["db: needs the real database; run with -m db (nothing is saved)"]
 
 [tool.ruff]
 line-length = 100
@@ -33,7 +37,6 @@ strict = true
 
 [dependency-groups]
 dev = [
-    "httpx>=0.29.0",
     "mypy>=2.5.0",
     "pytest>=9.2.0",
     "ruff>=0.17.8",

@@ -37,7 +37,8 @@ frontend/   Next.js (App Router) + TypeScript (strict) + MUI, npm
 - **Frontend UI:** `@mui/material`, `@emotion/react`, `@emotion/styled`, `@mui/material-nextjs`
   (`AppRouterCacheProvider` in root layout), `@mui/icons-material`. One theme in `src/theme.ts`.
   No Tailwind.
-- **Tests:** `pytest` (backend), Gemini calls mocked. Lint/format: `ruff`. Types: `mypy` on `app/`.
+- **Tests:** `pytest` (backend), Gemini calls mocked. Pipeline tests are marked `db` and run with
+  `uv run pytest -m db` against the real database, on temporary tables that are rolled back. Lint/format: `ruff`. Types: `mypy` on `app/`.
 - **Out of scope for now:** PySpark, OCR, user accounts, deployment. Design so they can be added later.
 - Prefer concise, readable code over abstraction layers. Keep dependencies to the ones listed.
 
@@ -106,7 +107,9 @@ filter on `embedding_model`.
    supports it. **L2-normalize** vectors (required when using reduced dimensions).
    - Send several chunks per request, sized to stay under `EMBED_TPM_LIMIT` per minute.
    - A shared async rate limiter enforces TPM and RPM across uploads and CLI jobs in one process.
-   - On HTTP 429 / `RESOURCE_EXHAUSTED`: exponential backoff with jitter, then retry.
+   - On HTTP 429 / `RESOURCE_EXHAUSTED`, 5xx or network errors: exponential backoff with jitter,
+     then retry. If the *daily* quota is used up, stop at once and leave the rest for `resume`.
+   - Google doesn't publish how batches count, so every text counts as one request.
    - Ingestion is **resumable**: chunks are inserted first with `embedding = NULL`, then filled
      in. Re-running picks up chunks that are still `NULL`.
 4. **Store** in one transaction per document for the chunk rows; set document `status = ready`

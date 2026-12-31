@@ -41,11 +41,18 @@ npm run dev
 
 Open http://localhost:3000. The API's health check is at http://localhost:8000/api/health.
 
+If embedding is interrupted or hits the Gemini quota, finish it with (from `backend/`):
+
+```bash
+uv run python -m app.cli resume
+```
+
 ## Checks
 
 ```bash
 # backend/
 uv run ruff check . && uv run mypy app && uv run pytest
+uv run pytest -m db   # pipeline tests on the real database; nothing is saved
 
 # frontend/
 npm run lint && npx tsc --noEmit
