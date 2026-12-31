@@ -93,13 +93,14 @@ filter on `embedding_model`.
    - PDF: per page (`page` number), via `pymupdf`. If a PDF yields almost no text
      (< 50 chars per page on average), mark `failed` with "This looks like a scanned PDF; only
      text-based PDFs are supported."
-   - DOCX: paragraphs in order; treat `Heading*` styles as section boundaries.
-   - TXT: split on blank lines into paragraphs. Strip a leading `### Title` line from stories
-     into `documents.title` when present.
+   - DOCX: paragraphs and tables in order; treat `Heading*` styles as section boundaries (a heading
+     starts a new chunk, without overlap, once the current chunk has ~150 tokens).
+   - TXT: split on blank lines into paragraphs. Strip a leading title line (`### Title`,
+     any `#` level, or `**Title**`) into `documents.title` when present.
 2. **Chunk**: pack paragraphs into chunks of ~600 tokens (estimate tokens as `len(text)/4`),
-   with ~100 tokens of overlap, never splitting mid-paragraph unless a paragraph alone exceeds
-   the limit (then split on sentence boundaries). Never exceed 2,000 tokens per chunk (embedding
-   input limit). Record `char_start/char_end` and `page_start/page_end`.
+   with ~100 tokens of overlap (whole sentences, so chunks can reach ~700), never splitting
+   mid-paragraph unless a paragraph alone exceeds the limit (then split on sentence boundaries).
+   Never exceed 2,000 tokens per chunk (embedding input limit). Record `char_start/char_end` and `page_start/page_end`.
 3. **Embed** with `EMBEDDING_MODEL`, `output_dimensionality = EMBEDDING_DIM`,
    `task_type = "RETRIEVAL_DOCUMENT"`, and the document title passed as the title where the SDK
    supports it. **L2-normalize** vectors (required when using reduced dimensions).

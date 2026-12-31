@@ -5,10 +5,13 @@ description = "Story RAG API and CLI"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "charset-normalizer>=3.5.3",
     "fastapi>=0.170.8",
     "pgvector>=0.5.1",
     "psycopg[binary,pool]>=3.3.11",
     "pydantic-settings>=2.16.4",
+    "pymupdf>=2.3",
+    "python-docx>=1.2.0",
     "uvicorn>=0.58.0",
 ]
 
