@@ -49,11 +49,11 @@ frontend/   Next.js (App Router) + TypeScript (strict) + MUI, npm
 Backend:
 | Variable | Purpose |
 |---|---|
-| `DATABASE_URL` | Neon pooled connection string (use a `dev` branch locally). |
+| `DATABASE_URL` | Neon pooled connection string. There is only one Neon branch, so this is the real database. |
 | `GEMINI_API_KEY` | Google AI Studio key. |
 | `EMBEDDING_MODEL` | Default `gemini-embedding-001`. |
 | `EMBEDDING_DIM` | Default `768`. Must match the `vector(N)` column. |
-| `GENERATION_MODEL` | A current Gemini Flash model name from AI Studio (no default hard-coded in code paths; fail at startup if unset). |
+| `GENERATION_MODEL` | A current Gemini Flash model name from AI Studio (no default hard-coded in code paths; fail at startup if unset). Currently `gemini-3.5-flash-lite`; call it with thinking level `low` (its default thinking wrongly said "no answer" in a trial). |
 | `EMBED_TPM_LIMIT` / `EMBED_RPM_LIMIT` | Client-side throttle, defaults `30000` / `90` (stay under the free tier). |
 | `MAX_UPLOAD_MB` | Default `10`. |
 | `FRONTEND_ORIGIN` | Default `http://localhost:3000`, used for CORS. |

@@ -1,0 +1,52 @@
+# Story RAG
+
+Ask questions about a collection of short stories and your own uploaded documents. The app finds
+the 3 most relevant sections and Gemini writes an answer that cites them.
+
+**Status:** early. The database, health check and page skeletons work. Import, upload and chat are
+not built yet. See [CLAUDE.md](CLAUDE.md) for the full spec.
+
+## Requirements
+
+- [uv](https://docs.astral.sh/uv/) (Python 3.12)
+- Node 24 (`nvm use` reads `.nvmrc`)
+- A [Neon](https://neon.tech) Postgres database
+- A [Google AI Studio](https://aistudio.google.com) API key
+
+## Setup
+
+```bash
+cd backend
+cp .env.example .env          # fill in DATABASE_URL, GEMINI_API_KEY and GENERATION_MODEL
+uv sync
+uv run python -m app.migrate  # creates the tables
+
+cd ../frontend
+nvm use
+cp .env.example .env.local
+npm install
+```
+
+`GENERATION_MODEL=gemini-3.5-flash-lite` works well on the free tier.
+
+## Run
+
+```bash
+# Terminal 1, from backend/
+uv run uvicorn app.main:create_app --factory --reload
+
+# Terminal 2, from frontend/
+npm run dev
+```
+
+Open http://localhost:3000. The API's health check is at http://localhost:8000/api/health.
+
+## Checks
+
+```bash
+# backend/
+uv run ruff check . && uv run mypy app && uv run pytest
+
+# frontend/
+npm run lint && npx tsc --noEmit
+```
