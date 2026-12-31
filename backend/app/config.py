@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -13,10 +14,12 @@ class Settings(BaseSettings):
     database_url: SecretStr
     gemini_api_key: SecretStr
     generation_model: str
+    embedding_provider: Literal["gemini", "ollama"] = "gemini"
     embedding_model: str = "gemini-embedding-001"
     embedding_dim: int = Field(default=768, gt=0)
     embed_tpm_limit: int = Field(default=30_000, gt=0)
     embed_rpm_limit: int = Field(default=90, gt=0)
+    ollama_url: str = "http://localhost:11434"
     max_upload_mb: int = Field(default=10, gt=0)
     frontend_origin: str = "http://localhost:3000"
 

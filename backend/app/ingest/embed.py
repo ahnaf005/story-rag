@@ -1,9 +1,10 @@
-"""Gemini embeddings with throttling, retries and normalization."""
+"""Embeddings from Gemini or a local Ollama model."""
 
 import asyncio
 import logging
 import math
 import random
+from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Iterator
 
 import httpx2
@@ -22,16 +23,54 @@ MAX_BACKOFF_SECONDS = 60.0
 REQUEST_TIMEOUT_MS = 60_000
 RETRY_CODES = {429, 500, 502, 503, 504}
 
+OLLAMA_TIMEOUT_SECONDS = 120.0  # includes loading the model
+
 
 class EmbeddingError(Exception):
     """Embedding failed. The message is safe to show to the user."""
 
 
-class DailyQuotaError(EmbeddingError):
-    """Nothing more can be embedded today, so callers should stop."""
+class EmbeddingUnavailableError(EmbeddingError):
+    """Nothing more can be embedded for now, so callers should stop."""
 
 
-class Embedder:
+class Embedder(ABC):
+    """Turns texts into unit-length vectors. Vectors from different models can't be compared."""
+
+    max_batch_tokens: int
+    max_batch_texts: int
+
+    def __init__(self, settings: Settings) -> None:
+        self.model = settings.embedding_model
+        self._dim = settings.embedding_dim
+
+    @abstractmethod
+    async def embed_documents(self, texts: list[str], title: str) -> list[list[float]]:
+        """Embed one batch of chunks from the same document."""
+
+    @abstractmethod
+    async def embed_query(self, text: str) -> list[float]: ...
+
+    def batches(self, texts: list[str]) -> Iterator[slice]:
+        """Slices of `texts` that each fit in one request."""
+        start = tokens = 0
+        for i, text in enumerate(texts):
+            size = estimate_tokens(text)
+            full = tokens + size > self.max_batch_tokens or i - start >= self.max_batch_texts
+            if i > start and full:
+                yield slice(start, i)
+                start, tokens = i, 0
+            tokens += size
+        if texts:
+            yield slice(start, len(texts))
+
+    def _normalized(self, vectors: list[list[float]], expected: int) -> list[list[float]]:
+        if len(vectors) != expected or any(len(vector) != self._dim for vector in vectors):
+            raise EmbeddingError("The embedding model returned an unexpected result.")
+        return [_normalize(vector) for vector in vectors]
+
+
+class GeminiEmbedder(Embedder):
     def __init__(
         self,
         client: genai.Client,
@@ -39,28 +78,14 @@ class Embedder:
         limiter: RateLimiter,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
-        self.model = settings.embedding_model
-        self._dim = settings.embedding_dim
+        super().__init__(settings)
+        self.max_batch_tokens = limiter.tpm // 4
+        self.max_batch_texts = min(MAX_TEXTS_PER_REQUEST, limiter.rpm)
         self._client = client
         self._limiter = limiter
         self._sleep = sleep
 
-    def batches(self, texts: list[str]) -> Iterator[slice]:
-        """Slices of `texts` that each fit in one request and a quarter of the token limit."""
-        max_tokens = self._limiter.tpm // 4
-        max_texts = min(MAX_TEXTS_PER_REQUEST, self._limiter.rpm)
-        start = tokens = 0
-        for i, text in enumerate(texts):
-            size = estimate_tokens(text)
-            if i > start and (tokens + size > max_tokens or i - start >= max_texts):
-                yield slice(start, i)
-                start, tokens = i, 0
-            tokens += size
-        if texts:
-            yield slice(start, len(texts))
-
     async def embed_documents(self, texts: list[str], title: str) -> list[list[float]]:
-        """Embed one batch of chunks from the same document."""
         return await self._embed(texts, "RETRIEVAL_DOCUMENT", title)
 
     async def embed_query(self, text: str) -> list[float]:
@@ -81,10 +106,11 @@ class Embedder:
                 response = await self._client.aio.models.embed_content(
                     model=self.model, contents=list(texts), config=config
                 )
-                return self._vectors(response, len(texts))
+                vectors = [item.values or [] for item in response.embeddings or []]
+                return self._normalized(vectors, len(texts))
             except errors.APIError as exc:
                 if _is_daily_quota(exc):
-                    raise DailyQuotaError(
+                    raise EmbeddingUnavailableError(
                         "Today's free Gemini quota is used up. Try again tomorrow."
                     ) from exc
                 if exc.code not in RETRY_CODES:
@@ -98,19 +124,61 @@ class Embedder:
                 await self._sleep(wait + random.uniform(0, wait / 4))
         raise EmbeddingError("Gemini is busy or unreachable. Try again later.")
 
-    def _vectors(self, response: types.EmbedContentResponse, expected: int) -> list[list[float]]:
-        vectors = [embedding.values or [] for embedding in response.embeddings or []]
-        if len(vectors) != expected or any(len(vector) != self._dim for vector in vectors):
-            raise EmbeddingError("Gemini returned embeddings of an unexpected shape.")
-        return [_normalize(vector) for vector in vectors]
+
+class OllamaEmbedder(Embedder):
+    """A local model. There is no quota, so no throttling or retries.
+
+    Qwen3-Embedding gets plain questions on purpose: its recommended "Instruct:" prefix cut
+    top-3 accuracy from 67% to 35% on our stories.
+    """
+
+    max_batch_tokens = 16_000
+    max_batch_texts = 16
+
+    def __init__(
+        self, settings: Settings, transport: httpx2.AsyncBaseTransport | None = None
+    ) -> None:
+        super().__init__(settings)
+        self._url = settings.ollama_url
+        self._transport = transport
+
+    async def embed_documents(self, texts: list[str], title: str) -> list[list[float]]:
+        if self.model.startswith("embeddinggemma"):
+            texts = [f"title: {title} | text: {text}" for text in texts]
+        return await self._embed(texts)
+
+    async def embed_query(self, text: str) -> list[float]:
+        if self.model.startswith("embeddinggemma"):
+            text = f"task: search result | query: {text}"
+        return (await self._embed([text]))[0]
+
+    async def _embed(self, texts: list[str]) -> list[list[float]]:
+        # truncate=False turns text that is too long into an error instead of cutting it.
+        body = {"model": self.model, "input": texts, "dimensions": self._dim, "truncate": False}
+        try:
+            async with httpx2.AsyncClient(
+                base_url=self._url, timeout=OLLAMA_TIMEOUT_SECONDS, transport=self._transport
+            ) as client:
+                response = await client.post("/api/embed", json=body)
+        except httpx2.TransportError as exc:
+            raise EmbeddingUnavailableError("Ollama is not responding. Is it running?") from exc
+        if response.status_code == 404:
+            raise EmbeddingUnavailableError(
+                f"The local model is missing. Run: ollama pull {self.model}"
+            )
+        if response.status_code != 200:
+            raise EmbeddingError(f"Ollama rejected the request ({response.status_code}).")
+        return self._normalized(response.json().get("embeddings") or [], len(texts))
 
 
 def create_embedder(settings: Settings) -> Embedder:
+    if settings.embedding_provider == "ollama":
+        return OllamaEmbedder(settings)
     client = genai.Client(
         api_key=settings.gemini_api_key.get_secret_value(),
         http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
     )
-    return Embedder(
+    return GeminiEmbedder(
         client, settings, RateLimiter(settings.embed_tpm_limit, settings.embed_rpm_limit)
     )
 
@@ -118,7 +186,7 @@ def create_embedder(settings: Settings) -> Embedder:
 def _normalize(vector: list[float]) -> list[float]:
     length = math.hypot(*vector)
     if not length or not math.isfinite(length):
-        raise EmbeddingError("Gemini returned an empty embedding.")
+        raise EmbeddingError("The embedding model returned an empty result.")
     return [value / length for value in vector]
 
 

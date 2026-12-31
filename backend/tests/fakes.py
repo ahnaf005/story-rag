@@ -7,7 +7,7 @@ from google.genai import errors, types
 from pydantic import SecretStr
 
 from app.config import Settings
-from app.ingest.embed import Embedder
+from app.ingest.embed import GeminiEmbedder
 from app.ingest.ratelimit import RateLimiter
 
 DIM = 768
@@ -44,22 +44,26 @@ def embeddings(count: int, dim: int = DIM) -> types.EmbedContentResponse:
     )
 
 
+def make_settings(**changes: Any) -> Settings:
+    values: dict[str, Any] = {
+        "database_url": SecretStr("x"),
+        "gemini_api_key": SecretStr("x"),
+        "generation_model": "x",
+        "embedding_model": "fake-model",
+        "embedding_dim": DIM,
+        **changes,
+    }
+    return Settings(_env_file=None, **values)
+
+
 def make_embedder(
     gemini: FakeGemini, tpm: int = 1_000_000, rpm: int = 1_000
-) -> tuple[Embedder, list[float]]:
+) -> tuple[GeminiEmbedder, list[float]]:
     """An embedder that records its waits instead of sleeping."""
     waits: list[float] = []
 
     async def sleep(seconds: float) -> None:
         waits.append(seconds)
 
-    settings = Settings(
-        _env_file=None,
-        database_url=SecretStr("x"),
-        gemini_api_key=SecretStr("x"),
-        generation_model="x",
-        embedding_model="fake-model",
-        embedding_dim=DIM,
-    )
     client: Any = gemini
-    return Embedder(client, settings, RateLimiter(tpm, rpm), sleep=sleep), waits
+    return GeminiEmbedder(client, make_settings(), RateLimiter(tpm, rpm), sleep=sleep), waits

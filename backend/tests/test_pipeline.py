@@ -6,6 +6,7 @@ Everything also runs in one transaction that is always rolled back.
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -14,6 +15,7 @@ import pytest
 from fakes import DAILY_QUOTA, FakeGemini, api_error, make_embedder
 from pgvector.psycopg import register_vector_async
 
+from app import cli
 from app.config import get_settings
 from app.ingest.pipeline import DuplicateDocumentError, create_document, ingest_document, resume
 
@@ -109,6 +111,38 @@ async def test_same_file_twice(pool: Any) -> None:
             pool, data, title="Copy", collection="uploads", source_type="txt", filename="b.txt"
         )
     assert exc.value.document_id == document_id
+
+
+async def test_import_skips_finished_stories_and_redoes_empty_ones(
+    pool: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for sim in (1, 2):
+        story = tmp_path / f"plot1/m/simulation{sim}/baseline.txt"
+        story.parent.mkdir(parents=True)
+        story.write_text(f"Story {sim}.")
+    # Story 1 was interrupted before its chunks were saved.
+    interrupted = await create_document(
+        pool, b"Story 1.", title="T", collection="stories", source_type="txt", filename="1.txt"
+    )
+
+    @asynccontextmanager
+    async def use_test_pool(settings: Any) -> AsyncIterator[Any]:
+        yield pool
+
+    gemini = FakeGemini()
+    monkeypatch.setattr(cli, "create_pool", use_test_pool)
+    monkeypatch.setattr(cli, "create_embedder", lambda settings: make_embedder(gemini)[0])
+
+    assert await cli.run_import(tmp_path, None, None, dry_run=True) == 0
+    assert gemini.calls == []
+    assert await cli.run_import(tmp_path, None, None, dry_run=False) == 0
+    assert len(gemini.calls) == 2
+    assert (await fetch(pool, interrupted))[0] == "ready"
+
+    capsys.readouterr()
+    assert await cli.run_import(tmp_path, None, None, dry_run=False) == 0
+    assert "2 stories found, 2 already imported" in capsys.readouterr().out
+    assert len(gemini.calls) == 2
 
 
 async def test_unreadable_file_is_marked_failed(pool: Any) -> None:

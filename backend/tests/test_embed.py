@@ -5,7 +5,7 @@ import httpx2
 import pytest
 from fakes import DAILY_QUOTA, DIM, FakeGemini, api_error, embeddings, make_embedder
 
-from app.ingest.embed import MAX_ATTEMPTS, DailyQuotaError, EmbeddingError
+from app.ingest.embed import MAX_ATTEMPTS, EmbeddingError, EmbeddingUnavailableError
 
 pytestmark = pytest.mark.anyio
 
@@ -62,7 +62,7 @@ async def test_gives_up_eventually() -> None:
 @pytest.mark.parametrize(
     ("step", "expected"),
     [
-        (DAILY_QUOTA, DailyQuotaError),
+        (DAILY_QUOTA, EmbeddingUnavailableError),
         (api_error(400), EmbeddingError),
         (embeddings(2), EmbeddingError),  # wrong count
         (embeddings(1, dim=10), EmbeddingError),  # wrong size

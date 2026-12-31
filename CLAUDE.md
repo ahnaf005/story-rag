@@ -52,7 +52,9 @@ Backend:
 |---|---|
 | `DATABASE_URL` | Neon pooled connection string. There is only one Neon branch, so this is the real database. |
 | `GEMINI_API_KEY` | Google AI Studio key. |
-| `EMBEDDING_MODEL` | Default `gemini-embedding-001`. |
+| `EMBEDDING_PROVIDER` | `gemini` (default) or `ollama` (local model, no quota). |
+| `EMBEDDING_MODEL` | Default `gemini-embedding-001`. Must belong to the provider. |
+| `OLLAMA_URL` | Default `http://localhost:11434`. |
 | `EMBEDDING_DIM` | Default `768`. Must match the `vector(N)` column. |
 | `GENERATION_MODEL` | A current Gemini Flash model name from AI Studio (no default hard-coded in code paths; fail at startup if unset). Currently `gemini-3.5-flash-lite`; call it with thinking level `low` (its default thinking wrongly said "no answer" in a trial). |
 | `EMBED_TPM_LIMIT` / `EMBED_RPM_LIMIT` | Client-side throttle, defaults `30000` / `90` (stay under the free tier). |
@@ -110,6 +112,8 @@ filter on `embedding_model`.
    - On HTTP 429 / `RESOURCE_EXHAUSTED`, 5xx or network errors: exponential backoff with jitter,
      then retry. If the *daily* quota is used up, stop at once and leave the rest for `resume`.
    - Google doesn't publish how batches count, so every text counts as one request.
+   - `ollama`: no throttle or retries. Text that is too long is an error, never cut. 
+     EmbeddingGemma needs its own query/document prompt format (see `OllamaEmbedder`).
    - Ingestion is **resumable**: chunks are inserted first with `embedding = NULL`, then filled
      in. Re-running picks up chunks that are still `NULL`.
 4. **Store** in one transaction per document for the chunk rows; set document `status = ready`
@@ -129,7 +133,8 @@ with the document id; the UI polls status.
 3. **Pick the top 3 sections**: walk the 20 in order and skip a chunk that overlaps an
    already-picked chunk from the same document (adjacent chunks share overlap text). Two
    non-overlapping chunks from the same document may both be picked.
-4. If the best similarity is below `MIN_SIMILARITY` (config, start at `0.55`, tune later),
+4. If the best similarity is below `MIN_SIMILARITY` (config, tune per embedding model:
+   the usual best match scores ~0.74 with Gemini but only ~0.56 with EmbeddingGemma),
    answer "I couldn't find anything relevant in the documents" and still return the sections
    found, flagged as low confidence.
 5. **Generate** with `GENERATION_MODEL`. System instruction: answer only from the provided
@@ -158,7 +163,7 @@ FastAPI app in `backend/app/main.py`. All routes under `/api`. CORS allows only 
 
 CLI (run from `backend/`):
 - `uv run python -m app.migrate`
-- `uv run python -m app.cli import-stories <path-to-output/openai> [--models a,b] [--dry-run]`
+- `uv run python -m app.cli import-stories <path-to-output/openai> [--models a,b] [--plots 1,2] [--dry-run]`
   Reads `plot<P>/<model>/simulation<S>/{baseline,free_indirect_discourse}.txt`; ignores
   everything else (`plot.txt`, `prompt.txt`, `model_name.txt`, `run_*` folders). One document per
   story, `collection = stories`, `metadata = {plot, model, sim, condition}` with condition

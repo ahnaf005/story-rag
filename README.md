@@ -3,8 +3,8 @@
 Ask questions about a collection of short stories and your own uploaded documents. The app finds
 the 3 most relevant sections and Gemini writes an answer that cites them.
 
-**Status:** early. The database, health check and page skeletons work. Import, upload and chat are
-not built yet. See [CLAUDE.md](CLAUDE.md) for the full spec.
+**Status:** early. The database, health check and page skeletons work. Story import
+works too. Upload and chat are not built yet. See [CLAUDE.md](CLAUDE.md) for the full spec.
 
 ## Requirements
 
@@ -40,6 +40,22 @@ npm run dev
 ```
 
 Open http://localhost:3000. The API's health check is at http://localhost:8000/api/health.
+
+## Import the stories
+
+From `backend/`:
+
+```bash
+uv run python -m app.cli import-stories <path-to>/output/openai --dry-run
+uv run python -m app.cli import-stories <path-to>/output/openai --plots 1
+```
+
+Leave out `--plots` to import everything. Stories that were already imported are skipped.
+
+To embed locally without a quota, install [Ollama](https://ollama.com), run
+`ollama pull embeddinggemma`, and set `EMBEDDING_PROVIDER=ollama` and
+`EMBEDDING_MODEL=embeddinggemma`. Choose before importing: vectors from different models
+can't be mixed.
 
 If embedding is interrupted or hits the Gemini quota, finish it with (from `backend/`):
 

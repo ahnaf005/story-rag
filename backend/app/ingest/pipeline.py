@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 
 from app.db import Pool
 from app.ingest.chunk import Chunk, chunk_blocks, full_text
-from app.ingest.embed import DailyQuotaError, Embedder, EmbeddingError
+from app.ingest.embed import Embedder, EmbeddingError, EmbeddingUnavailableError
 from app.ingest.parse import ParsedDocument, ParseError, SourceType, parse
 
 logger = logging.getLogger(__name__)
@@ -90,7 +90,7 @@ async def resume(pool: Pool, embedder: Embedder) -> tuple[int, int]:
 
         error = await _record_failure(pool, document_id, work())
         done, failed = done + (error is None), failed + (error is not None)
-        if isinstance(error, DailyQuotaError):
+        if isinstance(error, EmbeddingUnavailableError):
             break
     return done, failed
 
