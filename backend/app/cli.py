@@ -8,10 +8,17 @@ from pathlib import Path
 from uuid import UUID
 
 from app.config import Settings, get_settings
-from app.db import Pool, create_pool
+from app.db import Pool, create_pool, vector_column_dim
 from app.ingest.embed import EmbeddingError, EmbeddingUnavailableError, create_embedder
-from app.ingest.pipeline import create_document, ingest_document, resume
-from app.ingest.stories import Story, find_stories
+from app.ingest.pipeline import (
+    Replace,
+    create_document,
+    find_outdated,
+    ingest_document,
+    reembed_document,
+    resume,
+)
+from app.ingest.stories import find_stories
 from app.rag.answer import AnswerError, answer_question, create_answerer
 from app.rag.retrieve import Scope
 
@@ -29,6 +36,42 @@ async def run_resume() -> int:
     return 1 if failed else 0
 
 
+async def run_reembed(replace: Replace, dry_run: bool) -> int:
+    settings = get_settings()
+    async with create_pool(settings) as pool:
+        dim = await vector_column_dim(pool)
+        if dim != settings.embedding_dim:
+            print(
+                f"EMBEDDING_DIM is {settings.embedding_dim} but the database uses {dim}. "
+                "Changing it needs a new migration first."
+            )
+            return 1
+        embedder = create_embedder(settings)
+        todo = await find_outdated(pool, embedder.model, replace)
+        if not todo:
+            print(f"Nothing to do: every chunk already uses {embedder.model}.")
+            return 0
+        chunks, tokens = sum(d.chunks for d in todo), sum(d.tokens for d in todo)
+        print(_estimate(f"To embed: {len(todo)} documents", chunks, tokens, settings))
+        if dry_run:
+            print("Dry run: nothing was changed.")
+            return 0
+
+        started = time.monotonic()
+        done = 0
+        for number, document in enumerate(todo, start=1):
+            error = await reembed_document(pool, embedder, document.id, replace)
+            result = error or f"{document.chunks} chunks"
+            print(f"[{number}/{len(todo)}] {document.title}: {result}")
+            done += error is None
+            if isinstance(error, EmbeddingUnavailableError):
+                break
+    print(f"Finished in {time.monotonic() - started:.0f} s: {done} of {len(todo)} documents.")
+    if done < len(todo):
+        print("The others keep their old embeddings. Run this again to finish.")
+    return 0 if done == len(todo) else 1
+
+
 async def run_import(
     root: Path, models: set[str] | None, plots: set[int] | None, dry_run: bool
 ) -> int:
@@ -43,7 +86,8 @@ async def run_import(
         # A document without chunks was interrupted before anything was saved, so redo it.
         todo = [s for s in stories if s.sha256 not in existing or not existing[s.sha256][1]]
         print(f"{len(stories)} stories found, {len(stories) - len(todo)} already imported.")
-        print(_estimate(todo, settings))
+        chunks, tokens = sum(s.chunks for s in todo), sum(s.tokens for s in todo)
+        print(_estimate(f"To import: {len(todo)} stories", chunks, tokens, settings))
         if dry_run:
             print("Dry run: nothing was imported.")
             return 0
@@ -112,10 +156,8 @@ async def _existing(pool: Pool) -> dict[str, tuple[UUID, bool]]:
         return {row[0]: (row[1], row[2]) for row in await cur.fetchall()}
 
 
-def _estimate(stories: list[Story], settings: Settings) -> str:
-    chunks = sum(story.chunks for story in stories)
-    tokens = sum(story.tokens for story in stories)
-    text = f"To import: {len(stories)} stories, {chunks} chunks, about {tokens:,} tokens"
+def _estimate(what: str, chunks: int, tokens: int, settings: Settings) -> str:
+    text = f"{what}, {chunks} chunks, about {tokens:,} tokens"
     if settings.embedding_provider == "ollama":
         return f"{text}. Embedding runs locally with {settings.embedding_model}, without a quota."
     minutes = max(tokens / settings.embed_tpm_limit, chunks / settings.embed_rpm_limit)
@@ -134,6 +176,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("resume", help="embed chunks that have no embedding yet")
+    reembedder = commands.add_parser(
+        "reembed", help="embed chunks made by another model again, with the current one"
+    )
+    reembedder.add_argument("--all", action="store_true", help="also redo the current model's")
+    reembedder.add_argument("--dry-run", action="store_true", help="only show what would happen")
     importer = commands.add_parser("import-stories", help="import the generated stories")
     importer.add_argument("path", type=Path, help="the output/openai folder")
     importer.add_argument("--models", type=_csv, help="only these models, e.g. gpt-5.5,gpt-4.1")
@@ -148,6 +195,8 @@ def main() -> None:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
     if args.command == "resume":
         raise SystemExit(asyncio.run(run_resume()))
+    if args.command == "reembed":
+        raise SystemExit(asyncio.run(run_reembed("all" if args.all else "outdated", args.dry_run)))
     if args.command == "ask":
         scope = Scope(collection=args.collection, plot=args.plot, model=args.model)
         raise SystemExit(asyncio.run(run_ask(args.question, scope)))

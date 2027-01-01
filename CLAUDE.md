@@ -87,8 +87,8 @@ CREATE EXTENSION IF NOT EXISTS vector;
 - Index: `CREATE INDEX ON chunks USING hnsw (embedding vector_cosine_ops);`
 - Original files are **not** stored (Neon free storage is 1 GB); only extracted text and chunks.
 
-If `EMBEDDING_DIM` or `EMBEDDING_MODEL` ever change, that requires a new migration and a full
-re-embed (`reembed` command, section 6). Never mix models or dimensions in one index; searches
+If `EMBEDDING_MODEL` ever changes, run `reembed` (section 6). Changing `EMBEDDING_DIM` also needs a
+new migration first. Never mix models or dimensions in one index; searches
 filter on `embedding_model`.
 
 ## 4. Ingestion pipeline (`backend/app/ingest/`)
@@ -181,7 +181,9 @@ CLI (run from `backend/`):
   `baseline` | `fid`, title `"Plot P · model · sim S · condition"` (or the story's own `###`
   title + that suffix). Idempotent via sha256. Prints a summary and an ETA based on the throttle.
 - `uv run python -m app.cli resume` — embed any chunks still `NULL`.
-- `uv run python -m app.cli reembed` — re-embed everything with current model/dim settings.
+- `uv run python -m app.cli reembed [--all] [--dry-run]` — re-embed, in place, every chunk made by another
+  model than `EMBEDDING_MODEL` (`--all`: every chunk). Safe to interrupt and run again. Refuses if
+  `EMBEDDING_DIM` doesn't match the column.
 - `uv run python -m app.cli ask "question" [--collection C] [--plot P] [--model M]` — run the chat pipeline from the terminal.
 
 ## 7. Frontend (`frontend/`)

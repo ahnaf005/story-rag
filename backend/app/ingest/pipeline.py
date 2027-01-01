@@ -7,7 +7,7 @@ import asyncio
 import hashlib
 import logging
 from collections.abc import Awaitable
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 from uuid import UUID
 
 from pgvector import Vector
@@ -21,6 +21,11 @@ from app.ingest.parse import ParsedDocument, ParseError, SourceType, parse
 logger = logging.getLogger(__name__)
 
 Collection = Literal["stories", "uploads"]
+# Which existing embeddings to replace: none, those from another model, or all.
+Replace = Literal["none", "outdated", "all"]
+
+NEEDS_EMBEDDING = """(c.embedding IS NULL OR %(replace)s = 'all'
+  OR (%(replace)s = 'outdated' AND c.embedding_model <> %(model)s))"""
 
 
 class DuplicateDocumentError(Exception):
@@ -66,7 +71,7 @@ async def ingest_document(
         # Parsing can be slow, so keep it off the event loop.
         parsed, chunks = await asyncio.to_thread(_parse_and_chunk, data, source_type)
         await _store_chunks(pool, document_id, parsed, chunks)
-        await _embed_missing(pool, embedder, document_id)
+        await _embed_chunks(pool, embedder, document_id)
 
     return await _record_failure(pool, document_id, work())
 
@@ -86,13 +91,46 @@ async def resume(pool: Pool, embedder: Embedder) -> tuple[int, int]:
 
         async def work(document_id: UUID = document_id) -> None:
             await _set_processing(pool, document_id)
-            await _embed_missing(pool, embedder, document_id)
+            await _embed_chunks(pool, embedder, document_id)
 
         error = await _record_failure(pool, document_id, work())
         done, failed = done + (error is None), failed + (error is not None)
         if isinstance(error, EmbeddingUnavailableError):
             break
     return done, failed
+
+
+class ToEmbed(NamedTuple):
+    id: UUID
+    title: str
+    chunks: int
+    tokens: int
+
+
+async def find_outdated(pool: Pool, model: str, replace: Replace) -> list[ToEmbed]:
+    """Documents with chunks that `reembed_document` would embed."""
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT d.id, d.title, count(*), sum(c.token_estimate) "
+            "FROM documents d JOIN chunks c ON c.document_id = d.id "
+            f"WHERE {NEEDS_EMBEDDING} GROUP BY d.id ORDER BY d.created_at, d.id",
+            {"model": model, "replace": replace},
+        )
+        return [ToEmbed(*row) for row in await cur.fetchall()]
+
+
+async def reembed_document(
+    pool: Pool, embedder: Embedder, document_id: UUID, replace: Replace
+) -> EmbeddingError | None:
+    """Replace a document's embeddings in place. A failure is returned.
+
+    The status is left alone on failure: the old embeddings still work with the old model.
+    """
+    try:
+        await _embed_chunks(pool, embedder, document_id, replace)
+    except EmbeddingError as exc:
+        return exc
+    return None
 
 
 async def fail_interrupted_uploads(pool: Pool) -> None:
@@ -168,13 +206,15 @@ async def _store_chunks(
         )
 
 
-async def _embed_missing(pool: Pool, embedder: Embedder, document_id: UUID) -> None:
-    """Fill in missing embeddings batch by batch, then mark the document ready."""
+async def _embed_chunks(
+    pool: Pool, embedder: Embedder, document_id: UUID, replace: Replace = "none"
+) -> None:
+    """Embed the chunks that need it, batch by batch, then mark the document ready."""
     async with pool.connection() as conn:
         cur = await conn.execute(
             "SELECT c.id, c.text, d.title FROM chunks c JOIN documents d ON d.id = c.document_id "
-            "WHERE d.id = %s AND c.embedding IS NULL ORDER BY c.chunk_index",
-            (document_id,),
+            f"WHERE d.id = %(id)s AND {NEEDS_EMBEDDING} ORDER BY c.chunk_index",
+            {"id": document_id, "model": embedder.model, "replace": replace},
         )
         rows = await cur.fetchall()
 

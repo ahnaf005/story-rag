@@ -11,7 +11,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from fakes import DAILY_QUOTA, FakeGemini, api_error, make_embedder
+from fakes import DAILY_QUOTA, FakeGemini, api_error, make_embedder, make_settings
 
 from app import cli
 from app.api.chat import story_filters
@@ -47,6 +47,16 @@ async def fetch(pool: Any, document_id: UUID) -> tuple[Any, ...]:
         row = await cur.fetchone()
     assert row is not None
     return tuple(row)
+
+
+def use_pool(monkeypatch: pytest.MonkeyPatch, pool: Any) -> None:
+    """Make the CLI use the test pool."""
+
+    @asynccontextmanager
+    async def use_test_pool(settings: Any) -> AsyncIterator[Any]:
+        yield pool
+
+    monkeypatch.setattr(cli, "create_pool", use_test_pool)
 
 
 async def test_document_becomes_ready(pool: Any) -> None:
@@ -164,17 +174,13 @@ async def test_import_skips_finished_stories_and_redoes_empty_ones(
         story = tmp_path / f"plot1/m/simulation{sim}/baseline.txt"
         story.parent.mkdir(parents=True)
         story.write_text(f"Story {sim}.")
+    use_pool(monkeypatch, pool)
     # Story 1 was interrupted before its chunks were saved.
     interrupted = await create_document(
         pool, b"Story 1.", title="T", collection="stories", source_type="txt", filename="1.txt"
     )
 
-    @asynccontextmanager
-    async def use_test_pool(settings: Any) -> AsyncIterator[Any]:
-        yield pool
-
     gemini = FakeGemini()
-    monkeypatch.setattr(cli, "create_pool", use_test_pool)
     monkeypatch.setattr(cli, "create_embedder", lambda settings: make_embedder(gemini)[0])
 
     assert await cli.run_import(tmp_path, None, None, dry_run=True) == 0
@@ -218,6 +224,55 @@ async def test_resume_continues_after_a_partial_failure(pool: Any) -> None:
     assert (status, error) == ("ready", None)
     assert chunk_count == embedded == stored
     assert await resume(pool, embedder) == (0, 0)
+
+
+async def test_reembed_moves_documents_to_the_current_model(
+    pool: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old, _ = make_embedder(FakeGemini())
+    old.model = "old-model"
+    ids = []
+    for text in ("One.", "Two."):
+        document_id, data = await add(pool, text)
+        await ingest_document(pool, old, document_id, data, "txt")
+        ids.append(document_id)
+
+    async def models() -> list[str]:
+        async with pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT embedding_model FROM chunks c JOIN documents d ON d.id = c.document_id "
+                "WHERE d.status = 'ready' AND embedding IS NOT NULL ORDER BY embedding_model"
+            )
+            return [row[0] for row in await cur.fetchall()]
+
+    gemini = FakeGemini(None, DAILY_QUOTA)
+    monkeypatch.setattr(cli, "create_embedder", lambda settings: make_embedder(gemini)[0])
+    use_pool(monkeypatch, pool)
+
+    assert await cli.run_reembed("outdated", dry_run=True) == 0
+    assert gemini.calls == []
+    # The quota runs out after one document: the other keeps its old embedding and stays ready.
+    assert await cli.run_reembed("outdated", dry_run=False) == 1
+    assert await models() == ["fake-model", "old-model"]
+    assert await cli.run_reembed("outdated", dry_run=False) == 0
+    assert await models() == ["fake-model", "fake-model"]
+    assert len(gemini.calls) == 3
+
+    capsys.readouterr()
+    assert await cli.run_reembed("outdated", dry_run=False) == 0
+    assert "Nothing to do" in capsys.readouterr().out
+    assert len(gemini.calls) == 3
+    assert await cli.run_reembed("all", dry_run=False) == 0
+    assert len(gemini.calls) == 5
+
+
+async def test_reembed_refuses_another_dimension(
+    pool: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    use_pool(monkeypatch, pool)
+    monkeypatch.setattr(cli, "get_settings", lambda: make_settings(embedding_dim=1024))
+    assert await cli.run_reembed("all", dry_run=False) == 1
+    assert "needs a new migration" in capsys.readouterr().out
 
 
 async def test_resume_stops_when_the_daily_quota_is_gone(pool: Any) -> None:
