@@ -5,6 +5,7 @@ import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import CircularProgress from "@mui/material/CircularProgress";
 import IconButton from "@mui/material/IconButton";
+import MenuItem from "@mui/material/MenuItem";
 import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
@@ -14,9 +15,19 @@ import Typography from "@mui/material/Typography";
 import { useEffect, useRef, useState } from "react";
 import AnswerMessage from "@/components/chat/AnswerMessage";
 import ErrorSnackbar from "@/components/ErrorSnackbar";
-import { askQuestion, errorMessage, type ChatAnswer, type Collection, type Turn } from "@/lib/api";
+import {
+  askQuestion,
+  errorMessage,
+  getStoryFilters,
+  type ChatAnswer,
+  type Collection,
+  type StoryFilters,
+  type Turn,
+} from "@/lib/api";
 
 const MAX_HISTORY_TURNS = 6;
+/** Shows the "All ..." choice in a menu whose value is empty. */
+const SHOW_ALL = { select: { displayEmpty: true }, inputLabel: { shrink: true } };
 
 interface Exchange {
   question: string;
@@ -41,6 +52,9 @@ export default function Chat() {
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const [input, setInput] = useState("");
   const [collection, setCollection] = useState<Collection | "all">("all");
+  const [filters, setFilters] = useState<StoryFilters>({ plots: [], models: [] });
+  const [plot, setPlot] = useState("");
+  const [model, setModel] = useState("");
   const [error, setError] = useState<string | null>(null);
   const latest = useRef<HTMLDivElement>(null);
   const waiting = exchanges.at(-1)?.result === null;
@@ -49,13 +63,21 @@ export default function Chat() {
     latest.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [exchanges.length]);
 
+  useEffect(() => {
+    getStoryFilters().then(setFilters, (e) => setError(errorMessage(e)));
+  }, []);
+
   async function send() {
     const question = input.trim();
     if (!question || waiting) return;
+    const scope =
+      collection === "stories"
+        ? { collection, plot: plot ? Number(plot) : undefined, model: model || undefined }
+        : { collection };
     setInput("");
     setExchanges([...exchanges, { question, result: null }]);
     try {
-      const result = await askQuestion(question, collection, toHistory(exchanges));
+      const result = await askQuestion(question, scope, toHistory(exchanges));
       setExchanges([...exchanges, { question, result }]);
     } catch (e) {
       // Put the question back so it can be sent again.
@@ -116,18 +138,55 @@ export default function Chat() {
       </Stack>
 
       <Box sx={{ position: "sticky", bottom: 0, py: 2, bgcolor: "background.default" }}>
-        <ToggleButtonGroup
-          exclusive
-          size="small"
-          value={collection}
-          onChange={(_, value) => value && setCollection(value)}
-          aria-label="Where to search"
-          sx={{ mb: 1 }}
-        >
-          <ToggleButton value="all">All</ToggleButton>
-          <ToggleButton value="stories">Stories</ToggleButton>
-          <ToggleButton value="uploads">Uploads</ToggleButton>
-        </ToggleButtonGroup>
+        <Stack direction="row" sx={{ flexWrap: "wrap", alignItems: "center", gap: 1, mb: 1 }}>
+          <ToggleButtonGroup
+            exclusive
+            size="small"
+            value={collection}
+            onChange={(_, value) => value && setCollection(value)}
+            aria-label="Where to search"
+          >
+            <ToggleButton value="all">All</ToggleButton>
+            <ToggleButton value="stories">Stories</ToggleButton>
+            <ToggleButton value="uploads">Uploads</ToggleButton>
+          </ToggleButtonGroup>
+          {collection === "stories" && (
+            <>
+              <TextField
+                select
+                size="small"
+                label="Plot"
+                value={plot}
+                onChange={(event) => setPlot(event.target.value)}
+                sx={{ minWidth: 110 }}
+                slotProps={SHOW_ALL}
+              >
+                <MenuItem value="">All plots</MenuItem>
+                {filters.plots.map((n) => (
+                  <MenuItem key={n} value={String(n)}>
+                    Plot {n}
+                  </MenuItem>
+                ))}
+              </TextField>
+              <TextField
+                select
+                size="small"
+                label="Model"
+                value={model}
+                onChange={(event) => setModel(event.target.value)}
+                sx={{ minWidth: 130 }}
+                slotProps={SHOW_ALL}
+              >
+                <MenuItem value="">All models</MenuItem>
+                {filters.models.map((name) => (
+                  <MenuItem key={name} value={name}>
+                    {name}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </>
+          )}
+        </Stack>
         <Stack
           component="form"
           direction="row"

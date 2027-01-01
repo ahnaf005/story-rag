@@ -50,6 +50,17 @@ export interface ChatAnswer {
   low_confidence: boolean;
 }
 
+export interface Scope {
+  collection: Collection | "all";
+  plot?: number;
+  model?: string;
+}
+
+export interface StoryFilters {
+  plots: number[];
+  models: string[];
+}
+
 export interface Turn {
   role: "user" | "assistant";
   content: string;
@@ -80,15 +91,19 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
 
 export async function askQuestion(
   question: string,
-  collection: Collection | "all",
+  scope: Scope,
   history: Turn[],
 ): Promise<ChatAnswer> {
   const response = await request("/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, collection, history }),
+    body: JSON.stringify({ question, ...scope, history }),
   });
   return response.json();
+}
+
+export async function getStoryFilters(): Promise<StoryFilters> {
+  return (await request("/story-filters")).json();
 }
 
 export async function listDocuments(): Promise<DocumentInfo[]> {

@@ -7,7 +7,7 @@ from fakes import api_error
 
 from app.rag import answer as rag
 from app.rag.answer import Answerer, AnswerError, Turn, answer_question, clean_citations
-from app.rag.retrieve import Candidate, pick_sections
+from app.rag.retrieve import Candidate, Scope, pick_sections
 
 pytestmark = pytest.mark.anyio
 
@@ -58,7 +58,7 @@ async def run(monkeypatch: pytest.MonkeyPatch, found: list[Candidate], model: Fa
     monkeypatch.setattr(rag, "find_sections", find)
     embedder: Any = SimpleNamespace(model="m", embed_query=embed_query)
     pool: Any = None
-    return await answer_question(pool, embedder, make_answerer(model), 0.45, "When?")
+    return await answer_question(pool, embedder, make_answerer(model), 0.45, "When?", Scope())
 
 
 def test_picks_three_without_shared_text() -> None:

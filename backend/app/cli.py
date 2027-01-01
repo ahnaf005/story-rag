@@ -13,7 +13,7 @@ from app.ingest.embed import EmbeddingError, EmbeddingUnavailableError, create_e
 from app.ingest.pipeline import create_document, ingest_document, resume
 from app.ingest.stories import Story, find_stories
 from app.rag.answer import AnswerError, answer_question, create_answerer
-from app.rag.retrieve import CollectionFilter
+from app.rag.retrieve import Scope
 
 
 async def run_resume() -> int:
@@ -75,7 +75,7 @@ async def run_import(
     return 1 if failed else 0
 
 
-async def run_ask(question: str, collection: CollectionFilter) -> int:
+async def run_ask(question: str, scope: Scope) -> int:
     settings = get_settings()
     try:
         async with create_pool(settings) as pool:
@@ -85,7 +85,7 @@ async def run_ask(question: str, collection: CollectionFilter) -> int:
                 create_answerer(settings),
                 settings.min_similarity,
                 question,
-                collection,
+                scope,
             )
     except (EmbeddingError, AnswerError) as exc:
         print(exc)
@@ -142,12 +142,15 @@ def main() -> None:
     asker = commands.add_parser("ask", help="ask a question about the documents")
     asker.add_argument("question")
     asker.add_argument("--collection", choices=["all", "stories", "uploads"], default="all")
+    asker.add_argument("--plot", type=int, help="only stories of this plot")
+    asker.add_argument("--model", help="only stories by this model, e.g. gpt-5.5")
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
     if args.command == "resume":
         raise SystemExit(asyncio.run(run_resume()))
     if args.command == "ask":
-        raise SystemExit(asyncio.run(run_ask(args.question, args.collection)))
+        scope = Scope(collection=args.collection, plot=args.plot, model=args.model)
+        raise SystemExit(asyncio.run(run_ask(args.question, scope)))
     raise SystemExit(asyncio.run(run_import(args.path, args.models, args.plots, args.dry_run)))
 
 

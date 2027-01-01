@@ -16,6 +16,14 @@ MAX_SECTIONS = 3
 CollectionFilter = Literal["all", "stories", "uploads"]
 
 
+class Scope(BaseModel):
+    """Which documents to search. Only stories have a plot and a model."""
+
+    collection: CollectionFilter = "all"
+    plot: int | None = None
+    model: str | None = None
+
+
 class Candidate(BaseModel):
     document_id: UUID
     title: str
@@ -39,6 +47,8 @@ WITH eligible AS NOT MATERIALIZED (
   FROM chunks c JOIN documents d ON d.id = c.document_id
   WHERE c.embedding_model = %(model)s AND d.status = 'ready'
     AND (%(collection)s = 'all' OR d.collection = %(collection)s)
+    AND (%(plot)s::int IS NULL OR d.metadata->>'plot' = %(plot)s::text)
+    AND (%(story_model)s::text IS NULL OR d.metadata->>'model' = %(story_model)s)
 ),
 nearest AS (
   SELECT id, embedding <=> %(query)s AS distance
@@ -81,7 +91,7 @@ async def find_sections(
     question: str,
     query: list[float],
     embedding_model: str,
-    collection: CollectionFilter,
+    scope: Scope,
 ) -> list[Candidate]:
     """The best few sections for a question and its embedding, best first."""
     async with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -94,7 +104,9 @@ async def find_sections(
                 "question": question,
                 "query": Vector(query),
                 "model": embedding_model,
-                "collection": collection,
+                "collection": scope.collection,
+                "plot": scope.plot,
+                "story_model": scope.model,
                 "pool_size": POOL_SIZE,
                 "limit": CANDIDATES,
             },

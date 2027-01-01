@@ -69,6 +69,7 @@ From `backend/`, with Ollama running if you embed locally:
 
 ```bash
 uv run python -m app.cli ask "Who loved the burned chair outside the bakery?"
+uv run python -m app.cli ask "How does it end?" --plot 2 --model gpt-5.5
 ```
 
 ## Upload a document

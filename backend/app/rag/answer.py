@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from app.config import Settings
 from app.db import Pool
 from app.ingest.embed import Embedder
-from app.rag.retrieve import Candidate, CollectionFilter, find_sections
+from app.rag.retrieve import Candidate, Scope, find_sections
 
 logger = logging.getLogger(__name__)
 
@@ -141,12 +141,12 @@ async def answer_question(
     answerer: Answerer,
     min_similarity: float,
     question: str,
-    collection: CollectionFilter = "all",
+    scope: Scope,
     history: list[Turn] | None = None,
 ) -> ChatAnswer:
     question = await answerer.stand_alone(question, history or [])
     query = await embedder.embed_query(question)
-    found = await find_sections(pool, question, query, embedder.model, collection)
+    found = await find_sections(pool, question, query, embedder.model, scope)
     low_confidence = max((s.similarity for s in found), default=-1.0) < min_similarity
     if low_confidence:
         answer = NOTHING_FOUND

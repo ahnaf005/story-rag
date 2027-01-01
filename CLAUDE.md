@@ -130,6 +130,7 @@ when the server stopped are marked `failed` at the next start, asking the user t
 ## 5. Retrieval and answer (`backend/app/rag/`)
 
 `POST /api/chat` with `{ "question": str, "collection": "all" | "stories" | "uploads",
+"plot": int?, "model": str? (stories only),
 "history": [{ "role": "user" | "assistant", "content": str }] }` (last 6 turns are used):
 
 1. Embed the question with `task_type = "RETRIEVAL_QUERY"`, same model and dims, normalized.
@@ -168,6 +169,7 @@ FastAPI app in `backend/app/main.py`. All routes under `/api`. CORS allows only 
 | `GET` | `/api/documents/{id}` | Detail incl. chunks (text, location, has_embedding). |
 | `DELETE` | `/api/documents/{id}` | Delete document + chunks. Stories can be deleted too. |
 | `POST` | `/api/chat` | Section 5. |
+| `GET` | `/api/story-filters` | The plots and models stories can be filtered by. |
 
 CLI (run from `backend/`):
 - `uv run python -m app.migrate`
@@ -179,14 +181,15 @@ CLI (run from `backend/`):
   title + that suffix). Idempotent via sha256. Prints a summary and an ETA based on the throttle.
 - `uv run python -m app.cli resume` — embed any chunks still `NULL`.
 - `uv run python -m app.cli reembed` — re-embed everything with current model/dim settings.
-- `uv run python -m app.cli ask "question"` — run the chat pipeline from the terminal.
+- `uv run python -m app.cli ask "question" [--collection C] [--plot P] [--model M]` — run the chat pipeline from the terminal.
 
 ## 7. Frontend (`frontend/`)
 
 Next.js App Router + MUI, mobile-friendly. Talks to the backend at `NEXT_PUBLIC_API_URL`.
 The frontend never holds the Gemini key or database URL.
 
-- **`/` Chat:** message list, input box, collection filter (All / Stories / Uploads). Each
+- **`/` Chat:** message list, input box, collection filter (All / Stories / Uploads);
+  choosing Stories adds Plot and Model menus. Each
   assistant message shows the answer with `[n]` citations rendered as chips; clicking one
   scrolls to its section card. Below the answer, 3 **section cards**: title, collection chip,
   location (e.g. "pages 3–4" or "section 5"), similarity as a small bar, the section text

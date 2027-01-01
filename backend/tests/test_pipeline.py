@@ -6,6 +6,7 @@ Nothing is saved; see the `pool` fixture.
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -13,8 +14,9 @@ import pytest
 from fakes import DAILY_QUOTA, FakeGemini, api_error, make_embedder
 
 from app import cli
+from app.api.chat import story_filters
 from app.ingest.pipeline import DuplicateDocumentError, create_document, ingest_document, resume
-from app.rag.retrieve import find_sections
+from app.rag.retrieve import Scope, find_sections
 
 pytestmark = [pytest.mark.anyio, pytest.mark.db]
 
@@ -84,7 +86,7 @@ async def test_search_filters_by_collection_model_and_status(pool: Any) -> None:
     query = await embedder.embed_query("q")
 
     async def search(collection: Any, model: str = "fake-model") -> set[UUID]:
-        found = await find_sections(pool, "Text?", query, model, collection)
+        found = await find_sections(pool, "Text?", query, model, Scope(collection=collection))
         assert all(section.similarity == pytest.approx(1) for section in found)
         return {section.document_id for section in found}
 
@@ -95,6 +97,34 @@ async def test_search_filters_by_collection_model_and_status(pool: Any) -> None:
     async with pool.connection() as conn:
         await conn.execute("UPDATE documents SET status = 'failed'")
     assert await search("all") == set()
+
+
+async def test_search_filters_by_plot_and_model(pool: Any) -> None:
+    embedder, _ = make_embedder(FakeGemini())
+    ids: dict[Any, UUID] = {}
+    for plot, model in ((1, "a"), (1, "b"), (12, "a")):
+        document_id, data = await add(
+            pool, "Text.", collection="stories", metadata={"plot": plot, "model": model}
+        )
+        await ingest_document(pool, embedder, document_id, data, "txt")
+        ids[plot, model] = document_id
+    upload_id, data = await add(pool, "Text.")
+    await ingest_document(pool, embedder, upload_id, data, "txt")
+    query = await embedder.embed_query("q")
+
+    async def search(**scope: Any) -> set[UUID]:
+        found = await find_sections(pool, "Text?", query, "fake-model", Scope(**scope))
+        return {section.document_id for section in found}
+
+    assert await search(plot=1) == {ids[1, "a"], ids[1, "b"]}
+    assert await search(collection="stories", model="a") == {ids[1, "a"], ids[12, "a"]}
+    assert await search(plot=12, model="a") == {ids[12, "a"]}
+    assert await search(plot=12, model="b") == set()
+    assert await search(collection="uploads", plot=1) == set()
+
+    request: Any = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(pool=pool)))
+    filters = await story_filters(request)
+    assert (filters.plots, filters.models) == ([1, 12], ["a", "b"])
 
 
 async def test_search_prefers_rare_words(pool: Any) -> None:
@@ -110,10 +140,10 @@ async def test_search_prefers_rare_words(pool: Any) -> None:
         "greenhouses",
         "it's a \\ 'greenhouse' & <b>!",
     ):
-        found = await find_sections(pool, question, query, "fake-model", "all")
+        found = await find_sections(pool, question, query, "fake-model", Scope())
         assert found[0].document_id == ids[1]
         assert len(found) == 3
-    assert len(await find_sections(pool, "the of ???", query, "fake-model", "all")) == 3
+    assert len(await find_sections(pool, "the of ???", query, "fake-model", Scope())) == 3
 
 
 async def test_same_file_twice(pool: Any) -> None:

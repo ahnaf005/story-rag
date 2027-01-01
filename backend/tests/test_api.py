@@ -8,6 +8,7 @@ from psycopg_pool import PoolTimeout
 from app.api import chat
 from app.ingest.embed import EmbeddingUnavailableError
 from app.rag.answer import AnswerError, ChatAnswer
+from app.rag.retrieve import Scope
 
 
 @pytest.fixture
@@ -20,12 +21,13 @@ def answer(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
 def test_chat(client: TestClient, answer: AsyncMock) -> None:
     history = [{"role": "user", "content": str(n)} for n in range(10)]
     response = client.post(
-        "/api/chat", json={"question": "  Who? ", "collection": "stories", "history": history}
+        "/api/chat",
+        json={"question": "  Who? ", "collection": "stories", "plot": 2, "history": history},
     )
     assert response.status_code == 200
     assert response.json() == {"answer": "Yes.", "sections": [], "low_confidence": False}
-    *_, question, collection, sent_history = answer.call_args.args
-    assert (question, collection) == ("Who?", "stories")
+    *_, question, scope, sent_history = answer.call_args.args
+    assert (question, scope) == ("Who?", Scope(collection="stories", plot=2))
     assert [turn.content for turn in sent_history] == ["4", "5", "6", "7", "8", "9"]
 
 
@@ -36,6 +38,7 @@ def test_chat(client: TestClient, answer: AsyncMock) -> None:
         {"question": "   "},
         {"question": "x" * 2001},
         {"question": "x", "collection": "secrets"},
+        {"question": "x", "plot": "two"},
         {"question": "x", "history": [{"role": "system", "content": "x"}]},
     ],
 )

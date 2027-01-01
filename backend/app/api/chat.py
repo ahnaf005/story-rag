@@ -6,19 +6,37 @@ from pydantic import BaseModel, Field, StringConstraints
 from app.config import get_settings
 from app.ingest.embed import EmbeddingError
 from app.rag.answer import AnswerError, ChatAnswer, Turn, answer_question
-from app.rag.retrieve import CollectionFilter
+from app.rag.retrieve import Scope
 
 MAX_HISTORY_TURNS = 6
 
 router = APIRouter(prefix="/api")
 
 
-class ChatRequest(BaseModel):
+class ChatRequest(Scope):
     question: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
     ]
-    collection: CollectionFilter = "all"
     history: list[Turn] = Field(default=[], max_length=50)
+
+
+class StoryFilters(BaseModel):
+    plots: list[int]
+    models: list[str]
+
+
+@router.get("/story-filters")
+async def story_filters(request: Request) -> StoryFilters:
+    """The plots and models that stories can be filtered by."""
+    async with request.app.state.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT DISTINCT (metadata->>'plot')::int, metadata->>'model' FROM documents "
+            "WHERE collection = 'stories' AND metadata ? 'plot' AND metadata ? 'model'"
+        )
+        rows = await cur.fetchall()
+    return StoryFilters(
+        plots=sorted({row[0] for row in rows}), models=sorted({row[1] for row in rows})
+    )
 
 
 @router.post("/chat")
@@ -31,7 +49,7 @@ async def chat(body: ChatRequest, request: Request) -> ChatAnswer:
             state.answerer,
             get_settings().min_similarity,
             body.question,
-            body.collection,
+            Scope(collection=body.collection, plot=body.plot, model=body.model),
             body.history[-MAX_HISTORY_TURNS:],
         )
     except (EmbeddingError, AnswerError) as exc:
