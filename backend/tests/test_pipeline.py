@@ -18,6 +18,7 @@ from pgvector.psycopg import register_vector_async
 from app import cli
 from app.config import get_settings
 from app.ingest.pipeline import DuplicateDocumentError, create_document, ingest_document, resume
+from app.rag.retrieve import find_sections
 
 pytestmark = [pytest.mark.anyio, pytest.mark.db]
 
@@ -102,6 +103,30 @@ async def test_story_keeps_its_given_title(pool: Any) -> None:
     embedder, _ = make_embedder(FakeGemini())
     await ingest_document(pool, embedder, document_id, data, "txt")
     assert (await fetch(pool, document_id))[2] == "Given"
+
+
+async def test_search_filters_by_collection_model_and_status(pool: Any) -> None:
+    embedder, _ = make_embedder(FakeGemini())
+    ids = {}
+    for collection in ("stories", "uploads"):
+        document_id, data = await add(pool, "Text.", collection=collection)
+        await ingest_document(pool, embedder, document_id, data, "txt")
+        ids[collection] = document_id
+    await add(pool, "Never embedded.")
+    query = await embedder.embed_query("q")
+
+    async def search(collection: Any, model: str = "fake-model") -> set[UUID]:
+        found = await find_sections(pool, query, model, collection)
+        assert all(section.similarity == pytest.approx(1) for section in found)
+        return {section.document_id for section in found}
+
+    assert await search("all") == set(ids.values())
+    assert await search("stories") == {ids["stories"]}
+    assert await search("uploads") == {ids["uploads"]}
+    assert await search("all", model="other") == set()
+    async with pool.connection() as conn:
+        await conn.execute("UPDATE documents SET status = 'failed'")
+    assert await search("all") == set()
 
 
 async def test_same_file_twice(pool: Any) -> None:

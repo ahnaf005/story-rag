@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     embed_tpm_limit: int = Field(default=30_000, gt=0)
     embed_rpm_limit: int = Field(default=90, gt=0)
     ollama_url: str = "http://localhost:11434"
+    min_similarity: float = Field(default=0.45, ge=-1, le=1)
     max_upload_mb: int = Field(default=10, gt=0)
     frontend_origin: str = "http://localhost:3000"
 

@@ -9,8 +9,11 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api import chat
 from app.config import get_settings
 from app.db import create_pool, vector_column_dim
+from app.ingest.embed import create_embedder
+from app.rag.answer import create_answerer
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api")
@@ -36,12 +39,20 @@ async def health(request: Request) -> JSONResponse:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    app.state.pool = create_pool(get_settings())
+    settings = get_settings()
+    app.state.embedder = create_embedder(settings)
+    app.state.answerer = create_answerer(settings)
+    app.state.pool = create_pool(settings)
     await app.state.pool.open()
     try:
         yield
     finally:
         await app.state.pool.close()
+
+
+async def database_error(request: Request, exc: Exception) -> JSONResponse:
+    logger.error("Database error on %s: %s", request.url.path, type(exc).__name__)
+    return JSONResponse({"detail": "The database is not available. Try again."}, 503)
 
 
 def create_app() -> FastAPI:
@@ -52,5 +63,7 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST", "DELETE"],
         allow_headers=["Content-Type"],
     )
+    app.add_exception_handler(psycopg.Error, database_error)
     app.include_router(router)
+    app.include_router(chat.router)
     return app

@@ -9,9 +9,11 @@ from uuid import UUID
 
 from app.config import Settings, get_settings
 from app.db import Pool, create_pool
-from app.ingest.embed import EmbeddingUnavailableError, create_embedder
+from app.ingest.embed import EmbeddingError, EmbeddingUnavailableError, create_embedder
 from app.ingest.pipeline import create_document, ingest_document, resume
 from app.ingest.stories import Story, find_stories
+from app.rag.answer import AnswerError, answer_question, create_answerer
+from app.rag.retrieve import CollectionFilter
 
 
 async def run_resume() -> int:
@@ -73,6 +75,33 @@ async def run_import(
     return 1 if failed else 0
 
 
+async def run_ask(question: str, collection: CollectionFilter) -> int:
+    settings = get_settings()
+    try:
+        async with create_pool(settings) as pool:
+            result = await answer_question(
+                pool,
+                create_embedder(settings),
+                create_answerer(settings),
+                settings.min_similarity,
+                question,
+                collection,
+            )
+    except (EmbeddingError, AnswerError) as exc:
+        print(exc)
+        return 1
+    print(f"\n{result.answer}\n")
+    for section in result.sections:
+        place = f"section {section.chunk_index + 1}"
+        if section.page_start:
+            place = f"pages {section.page_start}-{section.page_end}"
+        preview = " ".join(section.text.split())[:200]
+        print(
+            f"[{section.n}] {section.title}, {place} ({section.similarity:.2f})\n    {preview}..."
+        )
+    return 0
+
+
 async def _existing(pool: Pool) -> dict[str, tuple[UUID, bool]]:
     """sha256 of every document, with its id and whether its chunks were saved."""
     async with pool.connection() as conn:
@@ -110,10 +139,15 @@ def main() -> None:
     importer.add_argument("--models", type=_csv, help="only these models, e.g. gpt-5.5,gpt-4.1")
     importer.add_argument("--plots", type=_csv_numbers, help="only these plots, e.g. 1,2")
     importer.add_argument("--dry-run", action="store_true", help="only show what would happen")
+    asker = commands.add_parser("ask", help="ask a question about the documents")
+    asker.add_argument("question")
+    asker.add_argument("--collection", choices=["all", "stories", "uploads"], default="all")
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
     if args.command == "resume":
         raise SystemExit(asyncio.run(run_resume()))
+    if args.command == "ask":
+        raise SystemExit(asyncio.run(run_ask(args.question, args.collection)))
     raise SystemExit(asyncio.run(run_import(args.path, args.models, args.plots, args.dry_run)))
 
 

@@ -4,7 +4,7 @@ Ask questions about a collection of short stories and your own uploaded document
 the 3 most relevant sections and Gemini writes an answer that cites them.
 
 **Status:** early. The database, health check and page skeletons work. Story import
-works too. Upload and chat are not built yet. See [CLAUDE.md](CLAUDE.md) for the full spec.
+and asking questions (terminal and API) work too. Upload and the web pages are not built yet. See [CLAUDE.md](CLAUDE.md) for the full spec.
 
 ## Requirements
 
@@ -61,6 +61,14 @@ If embedding is interrupted or hits the Gemini quota, finish it with (from `back
 
 ```bash
 uv run python -m app.cli resume
+```
+
+## Ask a question
+
+From `backend/`, with Ollama running if you embed locally:
+
+```bash
+uv run python -m app.cli ask "Who loved the burned chair outside the bakery?"
 ```
 
 ## Checks

@@ -58,6 +58,7 @@ Backend:
 | `EMBEDDING_DIM` | Default `768`. Must match the `vector(N)` column. |
 | `GENERATION_MODEL` | A current Gemini Flash model name from AI Studio (no default hard-coded in code paths; fail at startup if unset). Currently `gemini-3.5-flash-lite`; call it with thinking level `low` (its default thinking wrongly said "no answer" in a trial). |
 | `EMBED_TPM_LIMIT` / `EMBED_RPM_LIMIT` | Client-side throttle, defaults `30000` / `90` (stay under the free tier). |
+| `MIN_SIMILARITY` | Default `0.45`, tuned for `qwen3-embedding:4b`. Retune for another embedding model. |
 | `MAX_UPLOAD_MB` | Default `10`. |
 | `FRONTEND_ORIGIN` | Default `http://localhost:3000`, used for CORS. |
 
@@ -125,7 +126,8 @@ with the document id; the UI polls status.
 
 ## 5. Retrieval and answer (`backend/app/rag/`)
 
-`POST /api/chat` with `{ "question": str, "collection": "all" | "stories" | "uploads" }`:
+`POST /api/chat` with `{ "question": str, "collection": "all" | "stories" | "uploads",
+"history": [{ "role": "user" | "assistant", "content": str }] }` (last 6 turns are used):
 
 1. Embed the question with `task_type = "RETRIEVAL_QUERY"`, same model and dims, normalized.
 2. SQL: nearest 20 chunks by cosine distance (`embedding <=> :q`), filtered by
@@ -133,8 +135,8 @@ with the document id; the UI polls status.
 3. **Pick the top 3 sections**: walk the 20 in order and skip a chunk that overlaps an
    already-picked chunk from the same document (adjacent chunks share overlap text). Two
    non-overlapping chunks from the same document may both be picked.
-4. If the best similarity is below `MIN_SIMILARITY` (config, tune per embedding model:
-   the usual best match scores ~0.74 with Gemini but only ~0.56 with EmbeddingGemma),
+4. If the best similarity is below `MIN_SIMILARITY` (tuned for Qwen: answerable questions
+   scored at least 0.48, off-topic ones at most 0.44; other models score differently),
    answer "I couldn't find anything relevant in the documents" and still return the sections
    found, flagged as low confidence.
 5. **Generate** with `GENERATION_MODEL`. System instruction: answer only from the provided
