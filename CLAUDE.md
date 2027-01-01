@@ -3,7 +3,7 @@
 A retrieval-augmented chatbot over a document collection. The collection starts with ~240 short
 stories (`.txt`) from the `creative-story-generation-with-llm` repo, and users can upload more
 documents (`.txt`, `.docx`, `.doc`, `.pdf`, text-based only). Every document is split into
-chunks, embedded with the Gemini API and stored in Neon Postgres with `pgvector`. When a user asks
+chunks, embedded (locally with Ollama, or with the Gemini API) and stored in Neon Postgres with `pgvector`. When a user asks
 a question, the app finds the **top 3 most relevant sections** and Gemini writes an answer that
 cites them. The UI shows the answer plus the 3 sections with their source document and location.
 
@@ -52,8 +52,8 @@ Backend:
 |---|---|
 | `DATABASE_URL` | Neon pooled connection string. There is only one Neon branch, so this is the real database. |
 | `GEMINI_API_KEY` | Google AI Studio key. |
-| `EMBEDDING_PROVIDER` | `gemini` (default) or `ollama` (local model, no quota). |
-| `EMBEDDING_MODEL` | Default `gemini-embedding-001`. Must belong to the provider. |
+| `EMBEDDING_PROVIDER` | `gemini` (default) or `ollama` (local model, no quota). **In use: `ollama`.** |
+| `EMBEDDING_MODEL` | Default `gemini-embedding-001`. Must belong to the provider. **In use: `qwen3-embedding:4b`.** |
 | `OLLAMA_URL` | Default `http://localhost:11434`. |
 | `EMBEDDING_DIM` | Default `768`. Must match the `vector(N)` column. |
 | `GENERATION_MODEL` | A current Gemini Flash model name from AI Studio (no default hard-coded in code paths; fail at startup if unset). Currently `gemini-3.5-flash-lite`; call it with thinking level `low` (its default thinking wrongly said "no answer" in a trial). |
@@ -112,7 +112,7 @@ filter on `embedding_model`.
    - On HTTP 429 / `RESOURCE_EXHAUSTED`, 5xx or network errors: exponential backoff with jitter,
      then retry. If the *daily* quota is used up, stop at once and leave the rest for `resume`.
    - Google doesn't publish how batches count, so every text counts as one request.
-   - `ollama`: no throttle or retries. Text that is too long is an error, never cut. 
+   - `ollama`: no throttle or retries. Text that is too long is an error, never cut.
      EmbeddingGemma needs its own query/document prompt format (see `OllamaEmbedder`).
    - Ingestion is **resumable**: chunks are inserted first with `embedding = NULL`, then filled
      in. Re-running picks up chunks that are still `NULL`.

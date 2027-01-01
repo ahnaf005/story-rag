@@ -53,8 +53,8 @@ uv run python -m app.cli import-stories <path-to>/output/openai --plots 1
 Leave out `--plots` to import everything. Stories that were already imported are skipped.
 
 To embed locally without a quota, install [Ollama](https://ollama.com), run
-`ollama pull embeddinggemma`, and set `EMBEDDING_PROVIDER=ollama` and
-`EMBEDDING_MODEL=embeddinggemma`. Choose before importing: vectors from different models
+`ollama pull qwen3-embedding:4b`, and set `EMBEDDING_PROVIDER=ollama` and
+`EMBEDDING_MODEL=qwen3-embedding:4b` (or the lighter `embeddinggemma`). Choose before importing: vectors from different models
 can't be mixed.
 
 If embedding is interrupted or hits the Gemini quota, finish it with (from `backend/`):
