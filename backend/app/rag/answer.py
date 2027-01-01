@@ -34,6 +34,15 @@ so don't merge them into one story.
 """
 
 
+REWRITE_INSTRUCTION = """\
+Rewrite the user's latest question so it makes sense without the conversation: replace words like \
+"she" or "that" with the names and things they refer to. Keep its meaning and language. Don't \
+answer it or add facts. If it already stands alone, repeat it unchanged. Reply with only the \
+question.
+"""
+MAX_QUESTION_CHARS = 2000
+
+
 class AnswerError(Exception):
     """No answer could be written. The message is safe to show to the user."""
 
@@ -68,24 +77,35 @@ class Answerer:
         self._client = client
         self._model = model
 
+    async def stand_alone(self, question: str, history: list[Turn]) -> str:
+        """The question with references to earlier turns filled in, so it can be searched."""
+        if not history:
+            return question
+        talk = "\n".join(f"{turn.role}: {turn.content}" for turn in history)
+        prompt = f"<conversation>\n{talk}\n</conversation>\n\nLatest question: {question}"
+        try:
+            rewritten = await self._generate(REWRITE_INSTRUCTION, [_message("user", prompt)])
+        except AnswerError:
+            return question  # searching for the original is better than failing
+        return rewritten if len(rewritten) <= MAX_QUESTION_CHARS else question
+
     async def write(self, question: str, sections: list[Candidate], history: list[Turn]) -> str:
         contents = [
-            types.Content(
-                role="user" if turn.role == "user" else "model",
-                parts=[types.Part(text=turn.content)],
-            )
-            for turn in history
+            _message("user" if turn.role == "user" else "model", turn.content) for turn in history
         ]
         prompt = f"{format_sections(sections)}\n\nQuestion: {question}"
-        contents.append(types.Content(role="user", parts=[types.Part(text=prompt)]))
+        answer = await self._generate(SYSTEM_INSTRUCTION, [*contents, _message("user", prompt)])
+        return clean_citations(answer, len(sections))
+
+    async def _generate(self, instruction: str, contents: list[types.Content]) -> str:
         config = types.GenerateContentConfig(
-            system_instruction=SYSTEM_INSTRUCTION,
+            system_instruction=instruction,
             # With its default thinking, the model sometimes missed answers that were there.
             thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW),
         )
         try:
             response = await self._client.aio.models.generate_content(
-                model=self._model, contents=contents, config=config
+                model=self._model, contents=list(contents), config=config
             )
         except errors.APIError as exc:
             logger.warning("Gemini could not answer: %s %s", exc.code, exc.status)
@@ -98,7 +118,11 @@ class Answerer:
             raise AnswerError("Gemini is not reachable. Check the connection.") from exc
         if not response.text:
             raise AnswerError("Gemini returned no answer. Try rephrasing the question.")
-        return clean_citations(response.text.strip(), len(sections))
+        return response.text.strip()
+
+
+def _message(role: str, text: str) -> types.Content:
+    return types.Content(role=role, parts=[types.Part(text=text)])
 
 
 def create_answerer(settings: Settings) -> Answerer:
@@ -120,7 +144,7 @@ async def answer_question(
     collection: CollectionFilter = "all",
     history: list[Turn] | None = None,
 ) -> ChatAnswer:
-    # TODO: rewrite follow-ups ("what happened to her?") to stand alone before searching.
+    question = await answerer.stand_alone(question, history or [])
     query = await embedder.embed_query(question)
     found = await find_sections(pool, query, embedder.model, collection)
     low_confidence = not found or found[0].similarity < min_similarity

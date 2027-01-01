@@ -95,6 +95,16 @@ async def resume(pool: Pool, embedder: Embedder) -> tuple[int, int]:
     return done, failed
 
 
+async def fail_interrupted_uploads(pool: Pool) -> None:
+    """At startup: uploads still in progress were cut off, because their file was only in memory."""
+    async with pool.connection(timeout=10) as conn:
+        await conn.execute(
+            "UPDATE documents SET status = 'failed', updated_at = now(), "
+            "error = 'Processing was interrupted. Upload the file again.' "
+            "WHERE collection = 'uploads' AND status IN ('pending', 'processing')"
+        )
+
+
 def _parse_and_chunk(data: bytes, source_type: SourceType) -> tuple[ParsedDocument, list[Chunk]]:
     parsed = parse(data, source_type)
     return parsed, chunk_blocks(parsed.blocks)

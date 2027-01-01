@@ -1,7 +1,6 @@
 """Pipeline tests against the real database: uv run pytest -m db
 
-Temporary copies of the tables hide the real ones, so real rows are never read or changed.
-Everything also runs in one transaction that is always rolled back.
+Nothing is saved; see the `pool` fixture.
 """
 
 from collections.abc import AsyncIterator
@@ -10,47 +9,16 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
-import psycopg
 import pytest
 from fakes import DAILY_QUOTA, FakeGemini, api_error, make_embedder
-from pgvector.psycopg import register_vector_async
 
 from app import cli
-from app.config import get_settings
 from app.ingest.pipeline import DuplicateDocumentError, create_document, ingest_document, resume
 from app.rag.retrieve import find_sections
 
 pytestmark = [pytest.mark.anyio, pytest.mark.db]
 
 LONG_TEXT = "\n\n".join(f"Paragraph {i}. " + "The clock kept ticking. " * 30 for i in range(12))
-
-
-class RollbackPool:
-    """Behaves like the pool, but every "commit" is only a savepoint."""
-
-    def __init__(self, conn: psycopg.AsyncConnection) -> None:
-        self.conn = conn
-
-    @asynccontextmanager
-    async def connection(self) -> AsyncIterator[psycopg.AsyncConnection]:
-        async with self.conn.transaction():
-            yield self.conn
-
-
-@pytest.fixture
-async def pool() -> AsyncIterator[Any]:
-    url = get_settings().database_url.get_secret_value()
-    conn = await psycopg.AsyncConnection.connect(url, prepare_threshold=None)
-    try:
-        await register_vector_async(conn)
-        await conn.execute(
-            "CREATE TEMP TABLE documents (LIKE public.documents INCLUDING ALL);"
-            "CREATE TEMP TABLE chunks (LIKE public.chunks INCLUDING ALL)"
-        )
-        yield RollbackPool(conn)
-    finally:
-        await conn.rollback()
-        await conn.close()
 
 
 async def add(pool: Any, text: str, **fields: Any) -> tuple[UUID, bytes]:

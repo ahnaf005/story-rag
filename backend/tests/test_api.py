@@ -1,4 +1,3 @@
-from collections.abc import Iterator
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -6,22 +5,9 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg_pool import PoolTimeout
 
-from app import config, main
 from app.api import chat
 from app.ingest.embed import EmbeddingUnavailableError
 from app.rag.answer import AnswerError, ChatAnswer
-
-
-@pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    monkeypatch.setenv("DATABASE_URL", "postgresql://u:hunter2@host/db")
-    monkeypatch.setenv("GEMINI_API_KEY", "x")
-    monkeypatch.setenv("GENERATION_MODEL", "x")
-    config.get_settings.cache_clear()
-    monkeypatch.setattr(main, "create_pool", lambda settings: AsyncMock())
-    with TestClient(main.create_app()) as test_client:
-        yield test_client
-    config.get_settings.cache_clear()
 
 
 @pytest.fixture

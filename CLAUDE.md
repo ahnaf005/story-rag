@@ -122,7 +122,8 @@ filter on `embedding_model`.
    short `error` message, keep the row so the user sees it.
 
 Uploads run as a FastAPI `BackgroundTasks` job: the upload endpoint returns `202` immediately
-with the document id; the UI polls status.
+with the document id; the UI polls status. At most 2 run at once. Uploads that were still in progress
+when the server stopped are marked `failed` at the next start, asking the user to upload again.
 
 ## 5. Retrieval and answer (`backend/app/rag/`)
 
@@ -147,8 +148,8 @@ with the document id; the UI polls status.
    page_start, page_end, chunk_index, similarity, text }], low_confidence }`.
 
 Keep the last few turns of chat history client-side and send them with the question for
-follow-ups, but always retrieve using the latest question (optionally rewritten to stand alone by
-a cheap Gemini call — leave a `TODO` and skip for v1).
+follow-ups. When there is history, a cheap Gemini call first rewrites the latest question to stand
+alone; that version is used for both search and answer. If the rewrite fails, use the original.
 
 ## 6. API and CLI
 
@@ -157,7 +158,7 @@ FastAPI app in `backend/app/main.py`. All routes under `/api`. CORS allows only 
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/health` | DB reachable, pgvector present, config ok. |
-| `POST` | `/api/documents` | Multipart upload. Validate extension **and** content (PDF magic bytes, DOCX zip structure), size ≤ `MAX_UPLOAD_MB`. Duplicate sha256 → `409` with the existing document id. Returns `202 { id }`. |
+| `POST` | `/api/documents` | Multipart upload. Validate extension **and** content (PDF magic bytes, DOCX zip structure), size ≤ `MAX_UPLOAD_MB`. Duplicate sha256 → `409` with the existing document id, except that re-uploading a failed upload retries it. Returns `202 { id }`. |
 | `GET` | `/api/documents?collection=` | List with status, counts, timestamps. |
 | `GET` | `/api/documents/{id}` | Detail incl. chunks (text, location, has_embedding). |
 | `DELETE` | `/api/documents/{id}` | Delete document + chunks. Stories can be deleted too. |
@@ -197,7 +198,7 @@ The frontend never holds the Gemini key or database URL.
 backend/
   app/
     main.py  config.py  db.py  migrate.py  cli.py
-    ingest/  parse.py  chunk.py  embed.py  pipeline.py  ratelimit.py
+    ingest/  parse.py  validate.py  chunk.py  embed.py  pipeline.py  ratelimit.py  stories.py
     rag/     retrieve.py  answer.py
     api/     documents.py  chat.py
   migrations/001_init.sql

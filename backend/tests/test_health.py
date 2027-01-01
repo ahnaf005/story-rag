@@ -1,25 +1,10 @@
-from collections.abc import Iterator
 from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
 from psycopg_pool import PoolTimeout
 
-from app import config, main
-
-
-@pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    monkeypatch.setenv("DATABASE_URL", "postgresql://u:hunter2@host/db")
-    monkeypatch.setenv("GEMINI_API_KEY", "x")
-    monkeypatch.setenv("GENERATION_MODEL", "x")
-    monkeypatch.setenv("EMBEDDING_DIM", "768")
-    monkeypatch.setenv("FRONTEND_ORIGIN", "http://localhost:3000")
-    config.get_settings.cache_clear()
-    monkeypatch.setattr(main, "create_pool", lambda settings: AsyncMock())
-    with TestClient(main.create_app()) as test_client:
-        yield test_client
-    config.get_settings.cache_clear()
+from app import main
 
 
 def set_dim(monkeypatch: pytest.MonkeyPatch, **mock_args: object) -> None:

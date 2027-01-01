@@ -3,8 +3,8 @@
 Ask questions about a collection of short stories and your own uploaded documents. The app finds
 the 3 most relevant sections and Gemini writes an answer that cites them.
 
-**Status:** early. The database, health check and page skeletons work. Story import
-and asking questions (terminal and API) work too. Upload and the web pages are not built yet. See [CLAUDE.md](CLAUDE.md) for the full spec.
+**Status:** early. The database, health check and page skeletons work. Story import,
+asking questions and uploading documents work in the API. The web pages are not built yet. See [CLAUDE.md](CLAUDE.md) for the full spec.
 
 ## Requirements
 
@@ -70,6 +70,17 @@ From `backend/`, with Ollama running if you embed locally:
 ```bash
 uv run python -m app.cli ask "Who loved the burned chair outside the bakery?"
 ```
+
+## Upload a document
+
+With the API running:
+
+```bash
+curl -F file=@notes.pdf http://localhost:8000/api/documents
+curl http://localhost:8000/api/documents?collection=uploads   # shows its status
+```
+
+`.txt`, `.docx` and text-based `.pdf` files up to 10 MB work. `.doc` also needs LibreOffice.
 
 ## Checks
 

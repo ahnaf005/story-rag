@@ -18,6 +18,7 @@ SourceType = Literal["txt", "docx", "doc", "pdf"]
 
 MIN_PDF_CHARS_PER_PAGE = 50
 SOFFICE_TIMEOUT_SECONDS = 60
+NO_DOC_SUPPORT = "Old .doc files are not supported here. Save it as .docx and upload again."
 # A first line that is only "### Title" or "**Title**".
 TITLE_LINE = re.compile(
     r"\s*(?:#{1,6}[ \t]+(?P<hash>[^\n]+)|\*\*(?P<bold>[^*\n]+)\*\*)[ \t]*(?:\n|$)"
@@ -109,9 +110,7 @@ def _parse_docx(data: bytes) -> ParsedDocument:
 def _doc_to_docx(data: bytes) -> bytes:
     soffice = shutil.which("soffice")
     if not soffice:
-        raise ParseError(
-            "Old .doc files are not supported here. Save it as .docx and upload again."
-        )
+        raise ParseError(NO_DOC_SUPPORT)
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "input.doc"
         source.write_bytes(data)
