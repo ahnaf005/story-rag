@@ -1,12 +1,5 @@
-import Typography from "@mui/material/Typography";
+import Chat from "@/components/chat/Chat";
 
 export default function ChatPage() {
-  return (
-    <>
-      <Typography variant="h4" component="h1" gutterBottom>
-        Chat
-      </Typography>
-      <Typography color="text.secondary">Asking questions is coming soon.</Typography>
-    </>
-  );
+  return <Chat />;
 }

@@ -62,7 +62,8 @@ Backend:
 | `MAX_UPLOAD_MB` | Default `10`. |
 | `FRONTEND_ORIGIN` | Default `http://localhost:3000`, used for CORS. |
 
-Frontend: `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`).
+Frontend: `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`) and `NEXT_PUBLIC_MAX_UPLOAD_MB`
+(default `10`, keep equal to `MAX_UPLOAD_MB`).
 
 Load backend settings with `pydantic-settings`; validate at startup and exit with a clear
 message naming any missing variable (never print its value).
@@ -81,7 +82,8 @@ CREATE EXTENSION IF NOT EXISTS vector;
 - **chunks**: `id bigserial pk`, `document_id uuid fk → documents on delete cascade`,
   `chunk_index int`, `text text`, `page_start int`, `page_end int` (null for non-PDF),
   `char_start int`, `char_end int`, `token_estimate int`, `embedding vector(768)` (nullable
-  until embedded), `embedding_model text`, `created_at`. Unique (`document_id`, `chunk_index`).
+  until embedded), `embedding_model text`, `words tsvector` (generated from `text`, migration 002),
+  `created_at`. Unique (`document_id`, `chunk_index`).
 - Index: `CREATE INDEX ON chunks USING hnsw (embedding vector_cosine_ops);`
 - Original files are **not** stored (Neon free storage is 1 GB); only extracted text and chunks.
 
@@ -131,8 +133,11 @@ when the server stopped are marked `failed` at the next start, asking the user t
 "history": [{ "role": "user" | "assistant", "content": str }] }` (last 6 turns are used):
 
 1. Embed the question with `task_type = "RETRIEVAL_QUERY"`, same model and dims, normalized.
-2. SQL: nearest 20 chunks by cosine distance (`embedding <=> :q`), filtered by
+2. SQL, hybrid search: the nearest 50 chunks by cosine distance and the best 50 by matching words
+   (`chunks.words`, rare words count more), merged by reciprocal rank fusion into 20. Filtered by
    `embedding_model`, `documents.status = 'ready'` and collection. Similarity = `1 - distance`.
+   On 100 story questions, the right text was in the 3 sections shown 85% of the time, versus 75%
+   with vectors alone.
 3. **Pick the top 3 sections**: walk the 20 in order and skip a chunk that overlaps an
    already-picked chunk from the same document (adjacent chunks share overlap text). Two
    non-overlapping chunks from the same document may both be picked.
@@ -201,11 +206,12 @@ backend/
     ingest/  parse.py  validate.py  chunk.py  embed.py  pipeline.py  ratelimit.py  stories.py
     rag/     retrieve.py  answer.py
     api/     documents.py  chat.py
-  migrations/001_init.sql
+  migrations/001_init.sql  002_words.sql
   tests/
   pyproject.toml  .env.example
 frontend/
-  src/app/(chat)/page.tsx  src/app/documents/...  src/theme.ts  src/lib/api.ts
+  src/app/(chat)/page.tsx  src/app/documents/page.tsx  src/theme.ts  src/lib/api.ts
+  src/components/  NavBar, ErrorSnackbar, chat/, documents/
   .env.example
 .gitignore  CLAUDE.md  README.md
 ```

@@ -84,7 +84,7 @@ async def test_search_filters_by_collection_model_and_status(pool: Any) -> None:
     query = await embedder.embed_query("q")
 
     async def search(collection: Any, model: str = "fake-model") -> set[UUID]:
-        found = await find_sections(pool, query, model, collection)
+        found = await find_sections(pool, "Text?", query, model, collection)
         assert all(section.similarity == pytest.approx(1) for section in found)
         return {section.document_id for section in found}
 
@@ -95,6 +95,25 @@ async def test_search_filters_by_collection_model_and_status(pool: Any) -> None:
     async with pool.connection() as conn:
         await conn.execute("UPDATE documents SET status = 'failed'")
     assert await search("all") == set()
+
+
+async def test_search_prefers_rare_words(pool: Any) -> None:
+    embedder, _ = make_embedder(FakeGemini())  # every text gets the same vector
+    ids = []
+    for text in ("The storm came.", "The greenhouse storm came.", "The storm came back."):
+        document_id, data = await add(pool, text)
+        await ingest_document(pool, embedder, document_id, data, "txt")
+        ids.append(document_id)
+    query = await embedder.embed_query("q")
+    for question in (
+        "Which storm hit the greenhouse?",
+        "greenhouses",
+        "it's a \\ 'greenhouse' & <b>!",
+    ):
+        found = await find_sections(pool, question, query, "fake-model", "all")
+        assert found[0].document_id == ids[1]
+        assert len(found) == 3
+    assert len(await find_sections(pool, "the of ???", query, "fake-model", "all")) == 3
 
 
 async def test_same_file_twice(pool: Any) -> None:

@@ -3,8 +3,8 @@
 Ask questions about a collection of short stories and your own uploaded documents. The app finds
 the 3 most relevant sections and Gemini writes an answer that cites them.
 
-**Status:** early. The database, health check and page skeletons work. Story import,
-asking questions and uploading documents work in the API. The web pages are not built yet. See [CLAUDE.md](CLAUDE.md) for the full spec.
+You can chat with the documents, see the sections behind every answer, and upload your own files.
+See [CLAUDE.md](CLAUDE.md) for the full spec.
 
 ## Requirements
 
@@ -73,7 +73,7 @@ uv run python -m app.cli ask "Who loved the burned chair outside the bakery?"
 
 ## Upload a document
 
-With the API running:
+Use the Documents page, or the API:
 
 ```bash
 curl -F file=@notes.pdf http://localhost:8000/api/documents
