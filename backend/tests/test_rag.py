@@ -48,7 +48,12 @@ def make_answerer(model: FakeModel) -> Answerer:
     return Answerer(client, "fake-writer")
 
 
-async def run(monkeypatch: pytest.MonkeyPatch, found: list[Candidate], model: FakeModel) -> Any:
+async def run(
+    monkeypatch: pytest.MonkeyPatch,
+    found: list[Candidate],
+    model: FakeModel,
+    scope: Scope | None = None,
+) -> Any:
     async def find(*args: Any) -> list[Candidate]:
         return found
 
@@ -58,7 +63,9 @@ async def run(monkeypatch: pytest.MonkeyPatch, found: list[Candidate], model: Fa
     monkeypatch.setattr(rag, "find_sections", find)
     embedder: Any = SimpleNamespace(model="m", embed_query=embed_query)
     pool: Any = None
-    return await answer_question(pool, embedder, make_answerer(model), 0.45, "When?", Scope())
+    return await answer_question(
+        pool, embedder, make_answerer(model), 0.45, "When?", scope or Scope()
+    )
 
 
 def test_picks_three_without_shared_text() -> None:
@@ -105,6 +112,14 @@ async def test_low_confidence_skips_gemini(
     assert result.answer == rag.NOTHING_FOUND
     assert len(result.sections) == len(found)
     assert model.calls == []
+
+
+async def test_chosen_document_skips_the_cutoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    scope = Scope(document_id=DOC)
+    weak = [candidate(0, 9, similarity=0.2)]
+    result = await run(monkeypatch, weak, FakeModel("A clock [1]."), scope)
+    assert (result.answer, result.low_confidence) == ("A clock [1].", False)
+    assert (await run(monkeypatch, [], FakeModel(), scope)).low_confidence
 
 
 async def test_follow_up_is_rewritten_before_searching() -> None:

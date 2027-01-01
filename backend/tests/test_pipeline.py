@@ -121,6 +121,8 @@ async def test_search_filters_by_plot_and_model(pool: Any) -> None:
     assert await search(plot=12, model="a") == {ids[12, "a"]}
     assert await search(plot=12, model="b") == set()
     assert await search(collection="uploads", plot=1) == set()
+    assert await search(document_id=upload_id) == {upload_id}
+    assert await search(document_id=uuid4()) == set()
 
     request: Any = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(pool=pool)))
     filters = await story_filters(request)

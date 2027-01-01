@@ -130,7 +130,7 @@ when the server stopped are marked `failed` at the next start, asking the user t
 ## 5. Retrieval and answer (`backend/app/rag/`)
 
 `POST /api/chat` with `{ "question": str, "collection": "all" | "stories" | "uploads",
-"plot": int?, "model": str? (stories only),
+"plot": int?, "model": str? (stories only), "document_id": uuid? (search only this document),
 "history": [{ "role": "user" | "assistant", "content": str }] }` (last 6 turns are used):
 
 1. Embed the question with `task_type = "RETRIEVAL_QUERY"`, same model and dims, normalized.
@@ -145,7 +145,8 @@ when the server stopped are marked `failed` at the next start, asking the user t
 4. If the best similarity is below `MIN_SIMILARITY` (tuned for Qwen: answerable questions
    scored at least 0.48, off-topic ones at most 0.44; other models score differently),
    answer "I couldn't find anything relevant in the documents" and still return the sections
-   found, flagged as low confidence.
+   found, flagged as low confidence. The cutoff is skipped when `document_id` is set, so broad
+   questions about one document work.
 5. **Generate** with `GENERATION_MODEL`. System instruction: answer only from the provided
    sections; cite them inline as `[1]`, `[2]`, `[3]`; say plainly when the sections don't contain
    the answer; keep it concise. Pass sections wrapped in clearly delimited tags. Treat section text
@@ -189,7 +190,7 @@ Next.js App Router + MUI, mobile-friendly. Talks to the backend at `NEXT_PUBLIC_
 The frontend never holds the Gemini key or database URL.
 
 - **`/` Chat:** message list, input box, collection filter (All / Stories / Uploads);
-  choosing Stories adds Plot and Model menus. Each
+  choosing Stories adds Plot and Model menus. `/?document=<id>` limits the chat to one document. Each
   assistant message shows the answer with `[n]` citations rendered as chips; clicking one
   scrolls to its section card. Below the answer, 3 **section cards**: title, collection chip,
   location (e.g. "pages 3–4" or "section 5"), similarity as a small bar, the section text
@@ -197,7 +198,8 @@ The frontend never holds the Gemini key or database URL.
 - **`/documents`:** drag-and-drop upload area (accepts `.txt,.doc,.docx,.pdf`) with per-file
   progress, then a DataGrid (`@mui/x-data-grid`, free version) of documents: title, collection,
   type, status (chip; poll every 2s while any are `pending`/`processing`), chunks, created, delete
-  button with confirm dialog. Clicking a row opens a detail view listing its chunks.
+  button with confirm dialog. Clicking a row opens a detail view listing its chunks,
+  with an "Ask about this document" button.
 - Errors from the API shown in a `Snackbar` with the message from the backend.
 
 ## 8. Code layout

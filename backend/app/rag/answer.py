@@ -147,7 +147,10 @@ async def answer_question(
     question = await answerer.stand_alone(question, history or [])
     query = await embedder.embed_query(question)
     found = await find_sections(pool, question, query, embedder.model, scope)
-    low_confidence = max((s.similarity for s in found), default=-1.0) < min_similarity
+    best = max((section.similarity for section in found), default=-1.0)
+    # Broad questions about a chosen document ("What is this about?") match no section well,
+    # so there the cutoff is skipped and Gemini decides.
+    low_confidence = not found or (scope.document_id is None and best < min_similarity)
     if low_confidence:
         answer = NOTHING_FOUND
     else:

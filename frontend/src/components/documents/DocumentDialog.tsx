@@ -10,6 +10,7 @@ import DialogTitle from "@mui/material/DialogTitle";
 import Divider from "@mui/material/Divider";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { errorMessage, getDocument, locationOf, type DocumentDetail } from "@/lib/api";
 
@@ -68,6 +69,15 @@ export default function DocumentDialog({ id, title, onClose }: Props) {
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Close</Button>
+        <Button
+          variant="contained"
+          component={Link}
+          href={`/?document=${id}`}
+          onClick={onClose}
+          disabled={detail?.status !== "ready"}
+        >
+          Ask about this document
+        </Button>
       </DialogActions>
     </Dialog>
   );

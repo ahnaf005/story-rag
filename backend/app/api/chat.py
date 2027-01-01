@@ -49,7 +49,7 @@ async def chat(body: ChatRequest, request: Request) -> ChatAnswer:
             state.answerer,
             get_settings().min_similarity,
             body.question,
-            Scope(collection=body.collection, plot=body.plot, model=body.model),
+            Scope.model_validate(body.model_dump(include=set(Scope.model_fields))),
             body.history[-MAX_HISTORY_TURNS:],
         )
     except (EmbeddingError, AnswerError) as exc:

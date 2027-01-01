@@ -54,6 +54,7 @@ export interface Scope {
   collection: Collection | "all";
   plot?: number;
   model?: string;
+  document_id?: string;
 }
 
 export interface StoryFilters {

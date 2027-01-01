@@ -22,6 +22,7 @@ class Scope(BaseModel):
     collection: CollectionFilter = "all"
     plot: int | None = None
     model: str | None = None
+    document_id: UUID | None = None
 
 
 class Candidate(BaseModel):
@@ -47,6 +48,7 @@ WITH eligible AS NOT MATERIALIZED (
   FROM chunks c JOIN documents d ON d.id = c.document_id
   WHERE c.embedding_model = %(model)s AND d.status = 'ready'
     AND (%(collection)s = 'all' OR d.collection = %(collection)s)
+    AND (%(document_id)s::uuid IS NULL OR d.id = %(document_id)s)
     AND (%(plot)s::int IS NULL OR d.metadata->>'plot' = %(plot)s::text)
     AND (%(story_model)s::text IS NULL OR d.metadata->>'model' = %(story_model)s)
 ),
@@ -105,6 +107,7 @@ async def find_sections(
                 "query": Vector(query),
                 "model": embedding_model,
                 "collection": scope.collection,
+                "document_id": scope.document_id,
                 "plot": scope.plot,
                 "story_model": scope.model,
                 "pool_size": POOL_SIZE,

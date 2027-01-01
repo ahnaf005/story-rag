@@ -4,6 +4,7 @@ Ask questions about a collection of short stories and your own uploaded document
 the 3 most relevant sections and Gemini writes an answer that cites them.
 
 You can chat with the documents, see the sections behind every answer, and upload your own files.
+To chat with a single document, open it on the Documents page and press "Ask about this document".
 See [CLAUDE.md](CLAUDE.md) for the full spec.
 
 ## Requirements

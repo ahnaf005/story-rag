@@ -39,6 +39,7 @@ def test_chat(client: TestClient, answer: AsyncMock) -> None:
         {"question": "x" * 2001},
         {"question": "x", "collection": "secrets"},
         {"question": "x", "plot": "two"},
+        {"question": "x", "document_id": "1"},
         {"question": "x", "history": [{"role": "system", "content": "x"}]},
     ],
 )

@@ -3,6 +3,7 @@
 import SendIcon from "@mui/icons-material/Send";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
 import IconButton from "@mui/material/IconButton";
 import MenuItem from "@mui/material/MenuItem";
@@ -12,15 +13,18 @@ import TextField from "@mui/material/TextField";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import AnswerMessage from "@/components/chat/AnswerMessage";
 import ErrorSnackbar from "@/components/ErrorSnackbar";
 import {
   askQuestion,
   errorMessage,
+  getDocument,
   getStoryFilters,
   type ChatAnswer,
   type Collection,
+  type Scope,
   type StoryFilters,
   type Turn,
 } from "@/lib/api";
@@ -32,11 +36,16 @@ const SHOW_ALL = { select: { displayEmpty: true }, inputLabel: { shrink: true } 
 interface Exchange {
   question: string;
   result: ChatAnswer | null; // null while waiting
+  documentId: string | null; // set when only one document was searched
 }
 
-/** Earlier turns, without citation numbers: those belong to older sections. */
-function toHistory(exchanges: Exchange[]): Turn[] {
+/**
+ * Earlier turns about the same document (or about all of them), for follow-up questions.
+ * Citation numbers are left out, because they belong to older sections.
+ */
+function toHistory(exchanges: Exchange[], documentId: string | null): Turn[] {
   return exchanges
+    .filter((exchange) => exchange.documentId === documentId)
     .flatMap(({ question, result }): Turn[] =>
       result
         ? [
@@ -55,6 +64,9 @@ export default function Chat() {
   const [filters, setFilters] = useState<StoryFilters>({ plots: [], models: [] });
   const [plot, setPlot] = useState("");
   const [model, setModel] = useState("");
+  const router = useRouter();
+  const documentId = useSearchParams().get("document");
+  const [loaded, setLoaded] = useState<{ id: string; title: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const latest = useRef<HTMLDivElement>(null);
   const waiting = exchanges.at(-1)?.result === null;
@@ -67,18 +79,35 @@ export default function Chat() {
     getStoryFilters().then(setFilters, (e) => setError(errorMessage(e)));
   }, []);
 
+  useEffect(() => {
+    if (!documentId) return;
+    let current = true;
+    getDocument(documentId).then(
+      ({ id, title }) => current && setLoaded({ id, title }),
+      (e) => {
+        if (!current) return;
+        setError(errorMessage(e));
+        router.replace("/");
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [documentId, router]);
+
   async function send() {
     const question = input.trim();
     if (!question || waiting) return;
-    const scope =
-      collection === "stories"
+    const scope: Scope = documentId
+      ? { collection: "all", document_id: documentId }
+      : collection === "stories"
         ? { collection, plot: plot ? Number(plot) : undefined, model: model || undefined }
         : { collection };
     setInput("");
-    setExchanges([...exchanges, { question, result: null }]);
+    setExchanges([...exchanges, { question, result: null, documentId }]);
     try {
-      const result = await askQuestion(question, scope, toHistory(exchanges));
-      setExchanges([...exchanges, { question, result }]);
+      const result = await askQuestion(question, scope, toHistory(exchanges, documentId));
+      setExchanges([...exchanges, { question, result, documentId }]);
     } catch (e) {
       // Put the question back so it can be sent again.
       setExchanges(exchanges);
@@ -138,55 +167,65 @@ export default function Chat() {
       </Stack>
 
       <Box sx={{ position: "sticky", bottom: 0, py: 2, bgcolor: "background.default" }}>
-        <Stack direction="row" sx={{ flexWrap: "wrap", alignItems: "center", gap: 1, mb: 1 }}>
-          <ToggleButtonGroup
-            exclusive
-            size="small"
-            value={collection}
-            onChange={(_, value) => value && setCollection(value)}
-            aria-label="Where to search"
-          >
-            <ToggleButton value="all">All</ToggleButton>
-            <ToggleButton value="stories">Stories</ToggleButton>
-            <ToggleButton value="uploads">Uploads</ToggleButton>
-          </ToggleButtonGroup>
-          {collection === "stories" && (
-            <>
-              <TextField
-                select
-                size="small"
-                label="Plot"
-                value={plot}
-                onChange={(event) => setPlot(event.target.value)}
-                sx={{ minWidth: 110 }}
-                slotProps={SHOW_ALL}
-              >
-                <MenuItem value="">All plots</MenuItem>
-                {filters.plots.map((n) => (
-                  <MenuItem key={n} value={String(n)}>
-                    Plot {n}
-                  </MenuItem>
-                ))}
-              </TextField>
-              <TextField
-                select
-                size="small"
-                label="Model"
-                value={model}
-                onChange={(event) => setModel(event.target.value)}
-                sx={{ minWidth: 130 }}
-                slotProps={SHOW_ALL}
-              >
-                <MenuItem value="">All models</MenuItem>
-                {filters.models.map((name) => (
-                  <MenuItem key={name} value={name}>
-                    {name}
-                  </MenuItem>
-                ))}
-              </TextField>
-            </>
-          )}
-        </Stack>
+        {documentId ? (
+          <Chip
+            color="primary"
+            variant="outlined"
+            label={`Only: ${loaded?.id === documentId ? loaded.title : "…"}`}
+            onDelete={() => router.replace("/")}
+            sx={{ mb: 1, maxWidth: "100%" }}
+          />
+        ) : (
+          <Stack direction="row" sx={{ flexWrap: "wrap", alignItems: "center", gap: 1, mb: 1 }}>
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              value={collection}
+              onChange={(_, value) => value && setCollection(value)}
+              aria-label="Where to search"
+            >
+              <ToggleButton value="all">All</ToggleButton>
+              <ToggleButton value="stories">Stories</ToggleButton>
+              <ToggleButton value="uploads">Uploads</ToggleButton>
+            </ToggleButtonGroup>
+            {collection === "stories" && (
+              <>
+                <TextField
+                  select
+                  size="small"
+                  label="Plot"
+                  value={plot}
+                  onChange={(event) => setPlot(event.target.value)}
+                  sx={{ minWidth: 110 }}
+                  slotProps={SHOW_ALL}
+                >
+                  <MenuItem value="">All plots</MenuItem>
+                  {filters.plots.map((n) => (
+                    <MenuItem key={n} value={String(n)}>
+                      Plot {n}
+                    </MenuItem>
+                  ))}
+                </TextField>
+                <TextField
+                  select
+                  size="small"
+                  label="Model"
+                  value={model}
+                  onChange={(event) => setModel(event.target.value)}
+                  sx={{ minWidth: 130 }}
+                  slotProps={SHOW_ALL}
+                >
+                  <MenuItem value="">All models</MenuItem>
+                  {filters.models.map((name) => (
+                    <MenuItem key={name} value={name}>
+                      {name}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </>
+            )}
+          </Stack>
+        )}
         <Stack
           component="form"
           direction="row"
